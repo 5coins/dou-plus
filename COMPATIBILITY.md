@@ -106,7 +106,7 @@ Hook 数量建议：只挂需要的入口。38.7.0 上 `Aweme` 有 1134 个 decl
 ## 5. 验证清单（升级抖音后跑一遍）
 
 1. 构建安装，启用模块 + 作用域抖音，**确认抖音不在 Magisk denylist**
-2. `logcat -b all | grep -a "Dou+"` 应出现 `Dou+ v1.4.0`、`FeedHook: hooked Aweme.getAid()/getVideo()/getAwemeType()`、
+2. `logcat -b all | grep -a "Dou+"` 应出现 `Dou+ v1.4.1`、`FeedHook: hooked Aweme.getAid()/getVideo()/getAwemeType()`、
    `SharePanelHook 初始化成功`
 3. 视频：打开分享面板 → 出现「保存到相册」→ 点击 → `Movies/Dou+` 生成 `douplus_<aid>.mp4`：
    - 文件头 `ftyp`、能被播放器/OpenCV 打开
@@ -121,7 +121,9 @@ Hook 数量建议：只挂需要的入口。38.7.0 上 `Aweme` 有 1134 个 decl
 ## 6. 已知未验证/待办
 
 - 实况照片（`ImageUrlStruct.video` 路径）尚未在真实实况作品上验证
-- 不同视频的档位可能不同（有的只有 720p 播放流、有的只有 bvc2 档位），默认逻辑已按分辨率排序，但只实测过 1080p `_playAddr` 与 540p downloadAddr 两种路径
+- 不同视频/不同会话的档位可能不同（同一作品见过 576p 播放流 + 720p bvc2，也见过 720p H.265 播放流）；
+  已实测 1080p `_playAddr`、576p 播放流 + ratio 升级到 720p H.264、720p H.265 播放流、
+  540p downloadAddr 几条路径
 - 评论区/下载弹窗/分享 Intent 等旧 Hook 已移除，待按新模型重写
 
 ## 7. 设置跨进程（v1.4.0 实测）
@@ -149,3 +151,28 @@ Hook 数量建议：只挂需要的入口。38.7.0 上 `Aweme` 有 1134 个 decl
 - 持久化：设置在模块 App 的 `DouSettings`（`douyin_helper_settings`）里；
   实测跨进程重启仍保留。**不要用 root 直接改模块 App 的 `shared_prefs` 文件**（路径/标签可能不对，会被覆盖），
   请走设置页或 `DouSettings` API。
+
+## 8. 视频画质档位与 api-play ratio 升级（v1.4.1）
+
+案例视频：`https://v.douyin.com/LUBCfsrkBH0` → aweme `7720933481774120889`（17.09s）。
+
+- **同一作品两次解析得到不同质量集合**（服务端/AB 会变）：
+  - 20:49 会话：播放流 `_h264PlayAddr/_playAddr/playAddrLowbr = 576×1024`（H.264）、
+    `_playAddrH265 = 540×960`；画质档位有 `720×1280 bvc2`（606 kbps）等。
+    客户端用 bvc2 放 720p；模块当时按“播放流优先”保存 576×1024 H.264（1445 kb/s）。
+  - 20:56 会话：播放流变成 `_playAddrH265 = 720×1280`，画质档位为 H.265 720/540；
+    模块保存 720×1280 HEVC（949 kb/s）。
+- **api-play 地址的 ratio 参数不参与签名校验**：
+  - 原 URL：`api-play.amemv.com/aweme/v1/play/?video_id=...&ratio=540p&watermark=1&...&biz_sign=...`
+  - 去 `watermark` 后：`ratio=540p` → 576×1024 H.264；
+    `ratio=720p` → **720×1280 H.264 (High)、1407 kb/s、17.09s、无 watermark**；
+    `ratio=1080p` → 回退 576×1024。
+  - 保留 `watermark=1` 的原 URL 是 720×1280、20.11s、带水印（末尾有额外内容），不用于保存。
+  - 改 `improve_bitrate=0/1` 结果不变。
+- **v1.4.1 逻辑**：
+  - 从 `downloadAddr` 的 api-play 去 watermark 地址生成 ratio 变体；
+  - 仅当画质档位最高短边 ≥720 且播放流最高 <720 时请求 720p（高画质），
+    中/低画质则按上限取 540/720；
+  - 候选顺序：ratio 升级 → 播放流 → download 去水印 → 画质档（bvc2 等最后）；
+  - 不请求 1080p（避免回退 540p 反而变差）；请求失败会继续尝试后续候选。
+  - 系统 MediaCodec 无 bvc2 解码器（VVC/bvc/bytevc 查询均为 0），所以不能直接保存 bvc2 档位。

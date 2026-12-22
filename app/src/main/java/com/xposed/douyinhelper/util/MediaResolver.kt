@@ -116,6 +116,9 @@ object MediaResolver {
 
         // 画质档位信息（bitRate 列表 / dashVideoInfo.videoBitrates）
         val qualities = qualityEntries(video)
+        val tierMaxShort = qualities.mapNotNull {
+            if (it.width > 0 && it.height > 0) minOf(it.width, it.height) else null
+        }.maxOrNull() ?: 0
         if (qualities.isNotEmpty()) {
             HookUtils.log(
                 "MediaResolver: 画质档位=${qualities.size} " +
@@ -125,10 +128,46 @@ object MediaResolver {
             )
         }
 
+        // 0. 画质档位里有更高的分辨率（如 720p bvc2），但普通播放流只有 576p。
+        //    实测发现 api-play 地址的 ratio 参数签名不校验：去掉 watermark 后把
+        //    ratio=540p 改成 ratio=720p，会返回 720x1280 H.264 无水印流。
+        //    因此当档位分辨率 > 播放流时，优先生成 ratio 升级候选。
+        val fullStreams = playStreams(video)
+        val streams = selectStreams(fullStreams, maxShortSide)
+        val bestPlayShort = fullStreams.maxOfOrNull { it.shortSide } ?: 0
+        val selectedPlayShort = streams.maxOfOrNull { it.shortSide } ?: 0
+        val targetRatio = when {
+            maxShortSide >= Int.MAX_VALUE ->
+                // 只升级到实测稳定的 720p；1080p 档位请求可能被服务端回退到 540p，暂不冒险
+                if (tierMaxShort >= 720 && bestPlayShort < 720) 720 else 0
+            else -> {
+                val t = minOf(tierMaxShort, maxShortSide, 720)
+                if (t >= 540 && (t > selectedPlayShort || selectedPlayShort > maxShortSide)) t else 0
+            }
+        }
+
+        // downloadAddr 去 watermark 后的地址（api-play；保留到下一步生成 ratio 变体）
+        val dlClean = LinkedHashSet<String>()
+        if (maxShortSide >= 540) {
+            field(video, "downloadAddr")?.let {
+                addUrlList(dlClean, it, transform = true, requireStrippedWatermark = true)
+            }
+        }
+        var ratioCount = 0
+        if (targetRatio > 0) {
+            for (u in dlClean) {
+                if (!u.contains("/aweme/v1/play")) continue
+                val upgraded = withRatio(u, targetRatio)
+                if (upgraded != u && out.add(upgraded)) ratioCount++
+            }
+            if (ratioCount > 0) {
+                HookUtils.log("MediaResolver: 无 watermark 接口 ratio=${targetRatio}p 候选=$ratioCount")
+            }
+        }
+
         // 1. 播放流：按分辨率从高到低；同分辨率优先 H.264/默认，再 H.265。
         //    实测（38.7.0）：_playAddr / _playAddrH265 可到 1080x1920，_h264PlayAddr 只有 576x1024，
         //    而 downloadAddr 去 watermark 只有 540p，bitRate 档位里的 720p 是 bvc2。
-        val streams = selectStreams(playStreams(video), maxShortSide)
         if (streams.isNotEmpty()) {
             HookUtils.log(
                 "MediaResolver: 播放流 " +
@@ -140,17 +179,15 @@ object MediaResolver {
             for (u in stream.urls) if (out.add(u)) playCount++
         }
         streams.firstOrNull()?.let {
-            HookUtils.log("MediaResolver: 首选播放流 ${it.name} (${it.width}x${it.height}, codecRank=${it.codecRank})")
+            HookUtils.log("MediaResolver: 播放流首选 ${it.name} (${it.width}x${it.height}, codecRank=${it.codecRank})")
         }
 
         // 2. downloadAddr：只保留“带 watermark 参数、去掉参数后可用”的地址。
         //    实测：downloadAddr 里不带 watermark 参数的 CDN 地址是带水印变体（帧里能看到抖音号），
         //    不能直接保存；api-play 带 watermark=1 的地址去掉参数后才是无水印版本。
         var dlCount = 0
-        if (maxShortSide >= 540) {
-            field(video, "downloadAddr")?.let {
-                dlCount = addUrlList(out, it, transform = true, requireStrippedWatermark = true)
-            }
+        for (u in dlClean) {
+            if (out.add(u)) dlCount++
         }
 
         // 3. 画质档位（bvc2/H.265 等）只作最后兜底；普通播放器可能解不了 bvc2。
@@ -167,9 +204,22 @@ object MediaResolver {
         HookUtils.log(
             "MediaResolver: 视频候选=${out.size} " +
                 "(画质上限=${if (maxShortSide >= Int.MAX_VALUE) "最高" else "${maxShortSide}p"}, " +
-                "播放流=$playCount, download去水印=$dlCount, 画质档=$qCount)"
+                "ratio=${targetRatio}p×$ratioCount, 播放流=$playCount, " +
+                "download去水印=$dlCount, 画质档=$qCount)"
         )
         return out.toList()
+    }
+
+    /** 替换 URL 查询串里的 ratio 参数（没有就追加） */
+    private fun withRatio(url: String, ratio: Int): String {
+        val marker = "ratio="
+        val idx = url.indexOf(marker)
+        if (idx < 0) {
+            val sep = if (url.contains('?')) "&" else "?"
+            return "$url${sep}ratio=${ratio}p"
+        }
+        val end = url.indexOf('&', idx).let { if (it < 0) url.length else it }
+        return url.substring(0, idx) + "ratio=${ratio}p" + url.substring(end)
     }
 
     /** 按设置里的画质上限筛选播放流；没有符合的就退到最小可用流，保证还能保存 */
