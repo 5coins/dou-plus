@@ -106,7 +106,7 @@ Hook 数量建议：只挂需要的入口。38.7.0 上 `Aweme` 有 1134 个 decl
 ## 5. 验证清单（升级抖音后跑一遍）
 
 1. 构建安装，启用模块 + 作用域抖音，**确认抖音不在 Magisk denylist**
-2. `logcat -b all | grep -a "Dou+"` 应出现 `Dou+ v1.5.0`、`FeedHook: hooked Aweme.getAid()/getVideo()/getAwemeType()`、
+2. `logcat -b all | grep -a "Dou+"` 应出现 `Dou+ v1.6.0`、`FeedHook: hooked Aweme.getAid()/getVideo()/getAwemeType()`、
    `SharePanelHook 初始化成功`
 3. 视频：打开分享面板 → 出现「保存到相册」→ 点击 → `Movies/Dou+` 生成 `douplus_<aid>.mp4`：
    - 文件头 `ftyp`、能被播放器/OpenCV 打开
@@ -192,3 +192,25 @@ Hook 数量建议：只挂需要的入口。38.7.0 上 `Aweme` 有 1134 个 decl
   - 下载质量对话框可选中等画质，页面“当前”摘要同步更新
   - 保存目录对话框输入 `DouPlusM3` 后确认，页面摘要更新
   - 抖音内保存日志出现 `quality=medium dir=DouPlusM3`，文件落到 `Movies/DouPlusM3`
+
+
+## 10. 分享面板保存按钮（v1.6.0）
+
+- 位置：`SharePanelHook.createSaveButtonRow`；纯原生 View + 自绘 `DownloadIconDrawable`，
+  不依赖模块的 Material 类/资源（按钮运行在抖音进程）
+- 文案根据当前作品动态生成：
+  - 视频 → `保存无水印视频` / `无水印 · 原画质优先`
+  - 1 张图 → `保存原图` / `无水印 · 原图直出`
+  - 多张图 → `保存全部 N 张原图` / `无水印 · 原图直出`
+  - 1 张图且带 `video` 字段 → `保存实况照片` / `无水印 · 图片 + 视频`
+- 样式：使用 `android.R.attr.textColorPrimary` 低透明度（alpha 24/255）做圆角容器，
+  `RippleDrawable` 波纹；标题/图标用文字主色，副标题用文字次色。**不取 colorAccent**
+  （最初用抖音强调色会显粉，用户反馈突兀后改为中性色）
+- 状态：
+  - 点击后禁用点击，显示 `ProgressBar` + `正在保存…` / `请稍候`
+  - 图集每完成一张更新 `正在保存 i/N…`
+  - 全部完成 → `已保存 ✓` / `已保存到相册`，1.8s 后恢复原按钮
+  - 失败 → `保存失败，点此重试` / `部分保存失败，点此重试`，2.2s 后恢复
+- 去重：`BUTTON_TAG`；已有按钮再次命中分享面板时刷新动态文案（`SaveRowHolder` 存在
+  `R.id.dou_plus_row_holder` keyed tag 中）
+- 验证：视频/图集分享面板截图正常；`正在保存…` 与 `已保存 ✓` 状态正常；保存流程与日志无回归

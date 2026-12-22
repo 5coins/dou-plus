@@ -1,15 +1,27 @@
 package com.xposed.douyinhelper.hook
 
 import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.Paint
+import android.graphics.PixelFormat
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import com.xposed.douyinhelper.R
 import com.xposed.douyinhelper.util.HookUtils
 import com.xposed.douyinhelper.util.MediaCache
 import com.xposed.douyinhelper.util.MediaDownloader
@@ -126,7 +138,20 @@ class SharePanelHook : BaseHook {
     private fun maybeInject(container: ViewGroup) {
         try {
             val root = rootOf(container)
-            if (root.findViewWithTag<View>(BUTTON_TAG) != null) return
+            val existing = root.findViewWithTag<View>(BUTTON_TAG)
+            if (existing != null) {
+                // 同一个面板再次触发时顺手刷新文案（视频/图集可能变了），正在保存则不动
+                if (!saving.get()) {
+                    val label = labelForCurrentMedia()
+                    val holder = existing.getTag(R.id.dou_plus_row_holder) as? SaveRowHolder
+                    if (holder != null) {
+                        holder.idleTitle = label.title
+                        holder.idleSubtitle = label.subtitle
+                        setRowIdle(existing)
+                    }
+                }
+                return
+            }
             val target = chooseTarget(container)
             if (!isActuallyVisible(target)) {
                 HookUtils.log("$TAG: 跳过不可见候选 ${target.javaClass.simpleName}")
@@ -226,11 +251,25 @@ class SharePanelHook : BaseHook {
 
     private fun createSaveButtonRow(context: Context): LinearLayout {
         val density = context.resources.displayMetrics.density
-        val tv = TypedValue()
-        val textColor = if (context.theme.resolveAttribute(android.R.attr.textColorPrimary, tv, true)) {
-            if (tv.resourceId != 0) ContextCompat.getColor(context, tv.resourceId) else tv.data
-        } else {
-            Color.parseColor("#161823")
+        val textPrimary = themeColor(context, android.R.attr.textColorPrimary, Color.parseColor("#161823"))
+        val textSecondary = themeColor(context, android.R.attr.textColorSecondary, textPrimary)
+        val label = labelForCurrentMedia()
+
+        val radius = 22f * density
+        // 中性色：跟随系统文字主色做淡色容器，不抢抖音分享面板的强调色
+        val containerColor = Color.argb(
+            24, Color.red(textPrimary), Color.green(textPrimary), Color.blue(textPrimary)
+        )
+        val rippleColor = Color.argb(
+            40, Color.red(textPrimary), Color.green(textPrimary), Color.blue(textPrimary)
+        )
+        val contentBg = GradientDrawable().apply {
+            cornerRadius = radius
+            setColor(containerColor)
+        }
+        val maskBg = GradientDrawable().apply {
+            cornerRadius = radius
+            setColor(Color.WHITE)
         }
 
         val row = LinearLayout(context).apply {
@@ -239,42 +278,253 @@ class SharePanelHook : BaseHook {
             tag = BUTTON_TAG
             isClickable = true
             isFocusable = true
-            setPadding((16 * density).toInt(), (14 * density).toInt(), (16 * density).toInt(), (14 * density).toInt())
-
-            val attr = TypedValue()
-            if (context.theme.resolveAttribute(android.R.attr.selectableItemBackground, attr, true)) {
-                setBackgroundResource(attr.resourceId)
-            }
+            minimumHeight = (56 * density).toInt()
+            setPadding(
+                (16 * density).toInt(), (12 * density).toInt(),
+                (16 * density).toInt(), (12 * density).toInt()
+            )
+            background = RippleDrawable(ColorStateList.valueOf(rippleColor), contentBg, maskBg)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            )
+            ).apply {
+                setMargins(
+                    (16 * density).toInt(), (10 * density).toInt(),
+                    (16 * density).toInt(), (12 * density).toInt()
+                )
+            }
         }
 
-        val icon = TextView(context).apply {
-            text = "\uD83D\uDCBE"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        val icon = ImageView(context).apply {
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setImageDrawable(DownloadIconDrawable(textPrimary))
+            contentDescription = null
+        }
+        val progress = ProgressBar(context, null, android.R.attr.progressBarStyleSmall).apply {
+            indeterminateTintList = ColorStateList.valueOf(textPrimary)
+            visibility = View.GONE
+            contentDescription = null
+        }
+        val iconBox = FrameLayout(context).apply {
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = (10 * density).toInt() }
+                (24 * density).toInt(),
+                (24 * density).toInt()
+            ).apply { marginEnd = (12 * density).toInt() }
+            addView(icon, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            ))
+            addView(progress, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            ))
         }
 
-        val label = TextView(context).apply {
-            text = "保存到相册"
+        val title = TextView(context).apply {
+            text = label.title
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            setTextColor(textColor)
-            typeface = Typeface.DEFAULT
-            layoutParams = LinearLayout.LayoutParams(
+            setTextColor(textPrimary)
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            maxLines = 1
+            includeFontPadding = false
+        }
+        val subtitle = TextView(context).apply {
+            text = label.subtitle
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextColor(textSecondary)
+            maxLines = 1
+            includeFontPadding = false
+        }
+        val textBox = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            addView(title)
+            addView(subtitle, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            )
+            ).apply { topMargin = (2 * density).toInt() })
         }
 
-        row.addView(icon)
-        row.addView(label)
+        row.addView(iconBox)
+        row.addView(textBox)
+        row.contentDescription = "${label.title}，${label.subtitle}"
+        row.setTag(
+            R.id.dou_plus_row_holder,
+            SaveRowHolder(row, title, subtitle, icon, progress, label.title, label.subtitle)
+        )
         row.setOnClickListener { v -> onSaveClicked(v) }
         return row
+    }
+
+    private fun themeColor(context: Context, attr: Int, fallback: Int): Int {
+        val tv = TypedValue()
+        return if (context.theme.resolveAttribute(attr, tv, true)) {
+            if (tv.resourceId != 0) ContextCompat.getColor(context, tv.resourceId) else tv.data
+        } else {
+            fallback
+        }
+    }
+
+    /** 根据当前作品类型生成按钮文案；作品信息还没缓存时退回通用文案 */
+    private fun labelForCurrentMedia(): SaveLabel {
+        val aweme = MediaCache.getCurrentAweme() ?: return SaveLabel("保存到相册", "无水印保存")
+        return try {
+            val images = XposedHelpers.getObjectField(aweme, "images") as? List<*>
+            if (!images.isNullOrEmpty()) {
+                if (images.size == 1) {
+                    val item = images[0]
+                    val live = item != null && try {
+                        XposedHelpers.getObjectField(item, "video") != null
+                    } catch (_: Throwable) {
+                        false
+                    }
+                    if (live) return SaveLabel("保存实况照片", "无水印 · 图片 + 视频")
+                    return SaveLabel("保存原图", "无水印 · 原图直出")
+                }
+                SaveLabel("保存全部 ${images.size} 张原图", "无水印 · 原图直出")
+            } else {
+                val video = XposedHelpers.getObjectField(aweme, "video")
+                if (video != null) SaveLabel("保存无水印视频", "无水印 · 原画质优先")
+                else SaveLabel("保存到相册", "无水印保存")
+            }
+        } catch (_: Throwable) {
+            SaveLabel("保存到相册", "无水印保存")
+        }
+    }
+
+    private fun cancelPendingRevert(row: View, holder: SaveRowHolder) {
+        holder.pendingRevert?.let { row.removeCallbacks(it) }
+        holder.pendingRevert = null
+    }
+
+    private fun setRowIdle(row: View) {
+        val holder = row.getTag(R.id.dou_plus_row_holder) as? SaveRowHolder ?: return
+        row.post {
+            cancelPendingRevert(row, holder)
+            holder.title.text = holder.idleTitle
+            holder.subtitle.text = holder.idleSubtitle
+            row.contentDescription = "${holder.idleTitle}，${holder.idleSubtitle}"
+            holder.icon.visibility = View.VISIBLE
+            holder.progress.visibility = View.GONE
+            row.isEnabled = true
+            row.isClickable = true
+            row.alpha = 1f
+        }
+    }
+
+    private fun setRowSaving(row: View) {
+        val holder = row.getTag(R.id.dou_plus_row_holder) as? SaveRowHolder ?: return
+        row.post {
+            cancelPendingRevert(row, holder)
+            holder.icon.visibility = View.GONE
+            holder.progress.visibility = View.VISIBLE
+            holder.title.text = "正在保存…"
+            holder.subtitle.text = "请稍候"
+            row.contentDescription = "正在保存，请稍候"
+            row.isEnabled = false
+            row.isClickable = false
+            row.alpha = 0.86f
+        }
+    }
+
+    private fun setRowProgress(row: View, done: Int, total: Int) {
+        val holder = row.getTag(R.id.dou_plus_row_holder) as? SaveRowHolder ?: return
+        row.post {
+            if (!saving.get()) return@post
+            holder.title.text = "正在保存 $done/$total…"
+            holder.subtitle.text = "请稍候"
+            row.contentDescription = "正在保存 $done/$total，请稍候"
+        }
+    }
+
+    private fun setRowSuccess(row: View) {
+        val holder = row.getTag(R.id.dou_plus_row_holder) as? SaveRowHolder ?: return
+        row.post {
+            cancelPendingRevert(row, holder)
+            holder.icon.visibility = View.VISIBLE
+            holder.progress.visibility = View.GONE
+            holder.title.text = "已保存 ✓"
+            holder.subtitle.text = "已保存到相册"
+            row.contentDescription = "已保存到相册"
+            row.isEnabled = true
+            row.isClickable = true
+            row.alpha = 1f
+            val revert = Runnable { if (!saving.get()) setRowIdle(row) }
+            holder.pendingRevert = revert
+            row.postDelayed(revert, 1800L)
+        }
+    }
+
+    private fun setRowError(row: View, message: String = "保存失败，点此重试") {
+        val holder = row.getTag(R.id.dou_plus_row_holder) as? SaveRowHolder ?: return
+        row.post {
+            cancelPendingRevert(row, holder)
+            holder.icon.visibility = View.VISIBLE
+            holder.progress.visibility = View.GONE
+            holder.title.text = message
+            holder.subtitle.text = "请重试"
+            row.contentDescription = message
+            row.isEnabled = true
+            row.isClickable = true
+            row.alpha = 1f
+            val revert = Runnable { if (!saving.get()) setRowIdle(row) }
+            holder.pendingRevert = revert
+            row.postDelayed(revert, 2200L)
+        }
+    }
+
+    private data class SaveLabel(val title: String, val subtitle: String)
+
+    private class SaveRowHolder(
+        val row: View,
+        val title: TextView,
+        val subtitle: TextView,
+        val icon: ImageView,
+        val progress: ProgressBar,
+        var idleTitle: String,
+        var idleSubtitle: String
+    ) {
+        var pendingRevert: Runnable? = null
+    }
+
+    /** 纯代码绘制的下载箭头图标，不依赖模块资源，注入到抖音进程也安全 */
+    private class DownloadIconDrawable(color: Int) : Drawable() {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            this.color = color
+        }
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            val w = b.width().toFloat()
+            val h = b.height().toFloat()
+            if (w <= 0f || h <= 0f) return
+            paint.strokeWidth = w * 0.085f
+            val cx = b.left + w * 0.5f
+            val top = b.top.toFloat()
+            canvas.drawLine(cx, top + h * 0.12f, cx, top + h * 0.64f, paint)
+            canvas.drawLine(cx - w * 0.22f, top + h * 0.43f, cx, top + h * 0.66f, paint)
+            canvas.drawLine(cx + w * 0.22f, top + h * 0.43f, cx, top + h * 0.66f, paint)
+            canvas.drawLine(
+                b.left + w * 0.18f, top + h * 0.86f,
+                b.left + w * 0.82f, top + h * 0.86f, paint
+            )
+        }
+
+        override fun setAlpha(alpha: Int) {
+            paint.alpha = alpha
+            invalidateSelf()
+        }
+
+        override fun setColorFilter(colorFilter: ColorFilter?) {
+            paint.colorFilter = colorFilter
+            invalidateSelf()
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
     }
 
     private fun onSaveClicked(view: View) {
@@ -283,12 +533,14 @@ class SharePanelHook : BaseHook {
             toast(context, "正在保存中，请稍候…")
             return
         }
+        setRowSaving(view)
 
         try {
             val aweme = MediaCache.getCurrentAweme()
             if (aweme == null) {
                 toast(context, "无法获取当前作品信息，请重试")
                 saving.set(false)
+                setRowIdle(view)
                 return
             }
 
@@ -298,6 +550,7 @@ class SharePanelHook : BaseHook {
             if (media == null || media.isEmpty) {
                 toast(context, "未找到可保存的媒体")
                 saving.set(false)
+                setRowIdle(view)
                 return
             }
 
@@ -322,12 +575,14 @@ class SharePanelHook : BaseHook {
                         toast(appContext, "视频已保存到相册 ✓")
                         notifyComplete(appContext, "douplus_${base}.mp4")
                         saving.set(false)
+                        setRowSuccess(view)
                     },
                     onError = { e ->
                         HookUtils.log("$TAG: 视频保存失败: ${e.message}")
                         toast(appContext, "视频保存失败")
                         notifyError(appContext, "douplus_${base}.mp4", e.message ?: "保存失败")
                         saving.set(false)
+                        setRowError(view, "保存失败，点此重试")
                     },
                     saveDir = saveDir
                 )
@@ -346,6 +601,7 @@ class SharePanelHook : BaseHook {
             if (total == 0) {
                 toast(context, "未找到可保存的媒体")
                 saving.set(false)
+                setRowIdle(view)
                 return
             }
 
@@ -354,15 +610,20 @@ class SharePanelHook : BaseHook {
             val failed = AtomicInteger(0)
             val settle: (Boolean) -> Unit = { ok ->
                 if (!ok) failed.incrementAndGet()
-                if (finished.incrementAndGet() >= total) {
+                val done = finished.incrementAndGet()
+                if (done < total) {
+                    setRowProgress(view, done, total)
+                } else {
                     saving.set(false)
                     if (failed.get() == 0) {
                         toast(appContext, "已保存全部媒体 ✓")
                         notifyComplete(appContext, "已保存全部媒体")
+                        setRowSuccess(view)
                     } else {
                         val msg = "部分保存失败（${failed.get()}/$total）"
                         toast(appContext, msg)
                         notifyError(appContext, "保存图片", msg)
+                        setRowError(view, "部分保存失败，点此重试")
                     }
                 }
             }
@@ -398,6 +659,7 @@ class SharePanelHook : BaseHook {
             toast(context, "保存失败")
             notifyError(context, "保存", t.message ?: "保存失败")
             saving.set(false)
+            setRowError(view, "保存失败，点此重试")
         }
     }
 
