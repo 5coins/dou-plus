@@ -15,11 +15,24 @@
         android:label="@string/app_name"
         android:theme="@style/Theme.MaterialComponents.DayNight.DarkActionBar">
 
+        <!-- 给抖音进程同步回传模块设置（显式有序广播，不受包可见性限制） -->
+        <receiver
+            android:name=".provider.SettingsReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.xposed.douyinhelper.GET_SETTINGS" />
+            </intent-filter>
+        </receiver>
+
         <!-- 设置页面 -->
         <activity
             android:name=".ui.SettingsActivity"
             android:exported="true"
             android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
             <intent-filter>
                 <action android:name="com.xposed.douyinhelper.SETTINGS" />
                 <category android:name="android.intent.category.DEFAULT" />

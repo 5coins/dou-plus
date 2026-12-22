@@ -1,0 +1,151 @@
+# 抖音兼容性笔记
+
+> 最近验证：2026-12-22，抖音 **38.7.0**（versionCode 380701，targetSdk 34，59 个 dex）
+> 环境：OnePlus Ace 3V / Android 14 / LSPosed 2.2.3 (7982) / Magisk 31.1
+
+本文记录 38.7.0 的关键结构，便于后续版本适配。改动前先跑一遍下面的“验证清单”。
+
+## 1. 类与字段
+
+| 用途 | 38.7.0 实际 | 备注 |
+|---|---|---|
+| 作品模型 | `com.ss.android.ugc.aweme.feed.model.Aweme` | 可用方法：`getAid()`、`getVideo()`、`getAwemeType()`；`video`、`images`、`aid`、`desc` 是 public 字段；**没有 `getImages()`** |
+| 视频模型 | `com.ss.android.ugc.aweme.feed.model.Video` | 字段：`_playAddr`、`_h264PlayAddr`、`_playAddrH265`、`downloadAddr`、`_dashVideoInfo`、`bitRate`、`hasWaterMark` |
+| 播放地址模型 | `com.ss.android.ugc.aweme.feed.model.VideoUrlModel`（继承 `UrlModel`） | `urlList` 在父类 `com.ss.android.ugc.aweme.base.model.UrlModel` |
+| 图片/实况模型 | `com.ss.ugc.aweme.ImageUrlStruct`（`Aweme.images` 的实际元素类型） | 字段：`watermarkFreeDownloadUrlList`、`downloadUrlList`、`urlList`、`video`（类型是 `feed.model.Video`）、`livePhotoType`、`uri` |
+| 旧的 `ImageModel` | ❌ 已删除 | `com.ss.android.ugc.aweme.feed.model.ImageModel`、`com.ss.ugc.aweme.ImageModel` 均不存在 |
+| 旧下载管理类 | ❌ 3 个候选均不存在 | `...download.api.DownloadManager` 等 |
+| 评论模型 | `com.ss.android.ugc.aweme.comment.model.Comment` | 仍存在 |
+
+Hook 数量建议：只挂需要的入口。38.7.0 上 `Aweme` 有 1134 个 declaredMethods，旧实现会挂 119 个；
+`Comment` 有 137 个，旧实现会挂 59 个。现在 `FeedHook` 只挂 3 个入口。
+
+## 2. URL 与水印（关键）
+
+`Aweme.getVideo()` 返回的 `Video` 里：
+
+- `_playAddr` / `_h264PlayAddr` / `_playAddrH265` 的 `urlList`：
+  - 形如 `https://v5-colda.douyinvod.com/.../video/tos/cn/...?...`，**没有 `/playwm/`**
+  - 兜底 `https://api-play.amemv.com/aweme/v1/play/?video_id=...&sign=...`，也没有水印参数
+- `downloadAddr.urlList`：
+  - 前两条是 CDN 地址（**无 watermark 参数，但实测带水印**，帧里能看到「抖音 / 抖音号」）
+  - 最后一条是 `https://api-play.amemv.com/aweme/v1/play/?video_id=...&watermark=1&...&biz_sign=...`
+  - **去掉 `watermark` 参数后仍可下载（HTTP 206），且实测帧内无水印**（签名没有因此失效；后续版本需留意）
+- `Video.hasWaterMark = true`、`hasSuffixWaterMark = true`（38.7.0 的字段值，可作参考，但不要依赖它判断 URL）
+- `downloadAddr` 去掉 watermark 后样本：原 10,510,761 字节 → 7,414,113 字节；播放流样本约 3.1 MB
+
+### 画质档位（同一条视频 38.7.0 实测）
+
+| 来源 | 字段 | 分辨率 | 编码 | 音轨 | 备注 |
+|---|---|---|---|---|---|
+| 播放流（首选） | `_playAddr` | 1080×1920 | hevc (hvc1) | AAC | 无水印，与客户端播放质量一致 |
+| 播放流 | `_playAddrH265` | 1080×1920 | 通常 hvc1 | AAC | 与 `_playAddr` 同分辨率时的备选 |
+| 播放流 | `_h264PlayAddr` | 576×1024 | H.264 | AAC | H.264 兜底，分辨率低 |
+| 下载（兜底） | `downloadAddr` 去 watermark | 约 540p | H.264 | AAC | 无水印，实测 576×768/576×1022 |
+| 画质档位（兜底） | `bitRate` / dash `videoBitrates` | 720×1280 | **bvc2** | AAC | `isH265=2`（字节自研），普通播放器/相册可能解不了 |
+| 带水印变体 | `downloadAddr` 的 CDN 地址 | 720×1278 | H.264 | AAC | 帧里能看到「抖音/抖音号」，**不要直接保存** |
+
+结论：
+1. `playwm → play` 策略在 38.7.0 完全无效（24 个唯一 URL 命中 0 个）；
+2. 直接保存 `downloadAddr` 的 CDN 地址会得到带水印视频；
+3. 追求画质应**按播放流分辨率排序**：`_playAddr` / `_playAddrH265`（1080p）优先，
+   同分辨率优先 H.264/默认，`_h264PlayAddr`（576p）其次；
+4. `downloadAddr` 去掉 `watermark=` 参数得到的 api-play 是无水印 540p 兜底；
+5. `bitRate` 档位里的 720p 可能是 `bvc2`（`isH265=2`），兼容性差，放最后；
+6. 下载前可用 `VideoUrlModel.width/height` 字段判断分辨率，不要只看 `br=` 参数。
+
+## 3. 图集与实况
+
+- `Aweme.images` 是 public 字段（`List<ImageUrlStruct>`），**没有 getter**；需要直接读字段。
+- 图集作品 `Aweme.video` 也可能非空（抖音为图文生成的播放对象，可能是音乐/幻灯片地址），
+  因此**只要 `images` 非空就按图集保存**，不要优先走 video。
+- 图片 URL 有三组：`watermarkFreeDownloadUrlList`（本样本为空）、`urlList`（展示图）、
+  `downloadUrlList`（带水印下载图，模板 `~tplv-dy-kuchen-v1-water:...`）。
+  - `urlList` 里通常同时有：
+    - `~tplv-wftb4kr1i9-origin.image` → `ftypvvic` 私有格式，普通相册/编辑器打不开（不要优先）
+    - `~tplv-dy-aweme-images-ds-rs-v1:<w>:<h>:q80.jpeg` → **标准 JPEG、无水印**（应优先）
+  - `downloadUrlList` 全部带 `-water` 模板（webp/jpeg），**保存会有「抖音号」水印**，只能最后兜底
+  - 推荐顺序：`watermarkFreeDownloadUrlList` → 从 `urlList` 选“非 -water + 标准扩展名” → `downloadUrlList`
+  - 下载器应按 HTTP `Content-Type` 修正扩展名（展示图可能是 `image/vvic`）
+- 实测图集保存文件：`douplus_<awemeId>_<index>.jpg`（JPEG 1692×2284，无水印），文件头 `ff d8 ff e0 ... JFIF`。
+- **vvic 原图（画质最高）**：`urlList` 里 `~tplv-...-origin.image` 是 `ftypvvic`（mif1 容器 + `vvc1`/H.266）
+  - 文件实测：`ispe` 1920×2592，181,398 字节；CDN q80 JPEG 只有 1692×2284
+  - Android `ImageDecoder`/`BitmapFactory`、系统 MediaCodec（VVC=0）都解不了 vvic
+  - 抖音自带 `libttheif_dec.so` + Java 类 `com.bytedance.fresco.nativeheif.Heif`
+    （38.7.0 位于 classes40.dex，未见混淆），可直接反射调用：
+    ```
+    Heif.toRgba(byte[] data, boolean ttHeifDecOpt, int len,
+                boolean vvicDecOpt, int vvicOptMode,
+                boolean heicWpp, int heicThreads,
+                boolean vvicWpp, int vvicThreads,
+                int sampleSize, int rectLeft, int rectTop, int rectHeight, int rectWidth,
+                boolean fixVvicDecode) : HeifData
+    ```
+    抖音自己的调用在 `com.bytedance.fresco.heif.HeifBitmapFactoryImpl`，选项来自 `X.C15431Cat`
+    （默认：opt=false、mode=0、threads=1、wpp=false、fix=false）。
+    模块实测可用：`(data, false, len, false, 0, false, 1, false, 1, 1, -1,-1,-1,-1, false)`
+    得到 `HeifData{error=0,width=1920,height=2592,data=19,906,560 bytes}`
+  - 取 Bitmap 不调用 `HeifData.newBitmap()`（依赖 `X.0bOs`），而是复刻同样逻辑：
+    `Bitmap.createBitmap(width, height, ARGB_8888)` + `copyPixelsFromBuffer(ByteBuffer.wrap(data))`
+  - 落盘：`Bitmap.CompressFormat.WEBP_LOSSLESS`（API 30+，实测 1920×2592 约 3.2MB）或 PNG
+  - 若该类不存在或解码失败，回退到 `urlList` 的 q80 JPEG（1692×2284）
+  - 注意：此链路依赖抖音内部类/库（当前版本稳定保留），升级后需回归；HDR gain map 未处理（8bit RGBA）
+- 实况：`ImageUrlStruct.video` 非空时额外用视频候选逻辑下载 `.mp4`。
+
+## 4. 分享面板
+
+38.7.0 实测的分享面板结构（供以后重写识别逻辑）：
+
+- 匹配到的标题行：混淆类 `X.0uB0`，hint 文本 `分享给`，尺寸 1240×166，y 约 2119（不同页面高度可能变）
+- 其父链：`LinearLayout → FrameLayout → ConstraintLayout → ConstraintLayout → FrameLayout → CoordinatorLayout`
+  - `X.0uB0` 的父级 `LinearLayout` 是面板内容容器，按钮应追加到这里（追加到 `X.0uB0` 会挤压标题）
+- **不要用完整类名 `contains("share")` 判断**：`com.ss.android.ugc.aweme.feed.share.long_click.*`
+  是右侧分享按钮，包里也含 `share`（曾因此误注入到分享按钮，拦截点击）；要用类简名或文本 hint
+- 只靠文案判定时要求真正出现分享类词（`分享到/分享给/复制链接/保存本地/保存到相册...`），并检查 `isShown` + 尺寸 > 0
+
+## 5. 验证清单（升级抖音后跑一遍）
+
+1. 构建安装，启用模块 + 作用域抖音，**确认抖音不在 Magisk denylist**
+2. `logcat -b all | grep -a "Dou+"` 应出现 `Dou+ v1.4.0`、`FeedHook: hooked Aweme.getAid()/getVideo()/getAwemeType()`、
+   `SharePanelHook 初始化成功`
+3. 视频：打开分享面板 → 出现「保存到相册」→ 点击 → `Movies/Dou+` 生成 `douplus_<aid>.mp4`：
+   - 文件头 `ftyp`、能被播放器/OpenCV 打开
+   - 抽中间帧确认 **无「抖音 / 抖音号」水印**
+   - 日志 `MediaResolver: 播放流 ...` 与 `首选播放流 ...`，候选 1 应是分辨率最高的播放流
+   - 用 `ffmpeg -i`/`ffprobe` 确认分辨率、编码与音轨（本次：1080×1920 hevc + AAC）
+4. 图集：在「图文」作品分享面板保存 → `Pictures/Dou+` 生成多张图；
+   可用深链打开已知图文：`am start -a android.intent.action.VIEW -d "snssdk1128://aweme/detail/<awemeId>"`
+5. 滑 feed 若干条，`logcat -b crash` 应无新崩溃；模块日志不应在启动/滑动时出现「分享面板检测成功」
+6. 恢复：测试后把抖音加回 Magisk denylist（如需要隐藏 root），并停掉临时 frida-server
+
+## 6. 已知未验证/待办
+
+- 实况照片（`ImageUrlStruct.video` 路径）尚未在真实实况作品上验证
+- 不同视频的档位可能不同（有的只有 720p 播放流、有的只有 bvc2 档位），默认逻辑已按分辨率排序，但只实测过 1080p `_playAddr` 与 540p downloadAddr 两种路径
+- 评论区/下载弹窗/分享 Intent 等旧 Hook 已移除，待按新模型重写
+
+## 7. 设置跨进程（v1.4.0 实测）
+
+- **ContentProvider 不可用**：抖音进程调用时系统报
+  `IllegalArgumentException: Unknown authority com.xposed.douyinhelper.settings`
+  （Android 11+ 包可见性）；provider 加 `android:forceQueryable="true"` 后仍然失败。
+- **可用方案：显式有序广播 + resultReceiver**
+  - 模块 App 注册 `SettingsReceiver`（action `com.xposed.douyinhelper.GET_SETTINGS`，exported）
+  - 抖音进程：
+    ```
+    sendOrderedBroadcast(Intent(action).setComponent(ComponentName(modulePkg, receiverCls))
+        .addFlags(FLAG_INCLUDE_STOPPED_PACKAGES), null,
+        resultReceiver, backgroundHandler, 0, null, null)
+    ```
+    resultReceiver 必须用**后台 HandlerThread** 的 Handler，否则主线程 `CountDownLatch.await()` 会死锁
+  - 超时 500ms，结果缓存 1.5s；超时回退默认值
+- 设置项：`save_directory`、`download_quality`(high/medium/low)、`show_toast`、
+  `show_notification`、`save_live_photo_video`（复用 `auto_save_live_photo` 键）
+- 画质：
+  - `medium` → 上限 720（短边），`low` → 上限 540；播放流按 `min(width,height)` 过滤；
+    同分辨率用 URL `br=` 降序，再按 codecRank
+  - 没有符合上限的流时退到最小可用流（保证能保存）
+  - 实测：设置为 `medium` 后日志 `画质上限=720p, quality=medium`，下载成功
+- 持久化：设置在模块 App 的 `DouSettings`（`douyin_helper_settings`）里；
+  实测跨进程重启仍保留。**不要用 root 直接改模块 App 的 `shared_prefs` 文件**（路径/标签可能不对，会被覆盖），
+  请走设置页或 `DouSettings` API。

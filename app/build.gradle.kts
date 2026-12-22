@@ -11,12 +11,15 @@ android {
         applicationId = "com.xposed.douyinhelper"
         minSdk = 28
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.4.0"
     }
 
     buildTypes {
         release {
+            // 个人模块：release 暂用 debug 签名保证 assembleRelease 可直接安装；
+            // 正式分发请替换为自己的 release keystore。
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

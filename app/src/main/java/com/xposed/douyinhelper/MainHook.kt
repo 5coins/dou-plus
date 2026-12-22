@@ -1,14 +1,10 @@
 package com.xposed.douyinhelper
 
-import com.xposed.douyinhelper.hook.CommentHook
-import com.xposed.douyinhelper.hook.DownloadDialogHook
-import com.xposed.douyinhelper.hook.DownloadHook
 import com.xposed.douyinhelper.hook.FeedHook
-import com.xposed.douyinhelper.hook.LivePhotoHook
-import com.xposed.douyinhelper.hook.ShareHook
 import com.xposed.douyinhelper.hook.SharePanelHook
 import com.xposed.douyinhelper.util.ContextHelper
 import com.xposed.douyinhelper.util.HookUtils
+import com.xposed.douyinhelper.util.VvicDecoder
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.callbacks.XC_LoadPackage
@@ -26,7 +22,7 @@ class MainHook : IXposedHookLoadPackage {
     companion object {
         const val LOG_TAG = "Dou+"
         const val TARGET_PACKAGE = "com.ss.android.ugc.aweme"
-        const val MODULE_VERSION = "1.2.0"
+        const val MODULE_VERSION = "1.4.0"
     }
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
@@ -41,15 +37,19 @@ class MainHook : IXposedHookLoadPackage {
 
         try {
             ContextHelper.init(lpparam)
+            VvicDecoder.init(lpparam.classLoader)
 
             val hooks = listOf(
-                FeedHook(),           // Feed 流视频 Hook + Aweme 缓存
-                ShareHook(),          // 分享拦截 Hook
-                DownloadHook(),       // 下载流程 Hook
-                CommentHook(),        // 评论区 Hook
-                LivePhotoHook(),      // 实况照片 Hook + URL 缓存
-                DownloadDialogHook(), // 下载弹窗 Hook
-                SharePanelHook()      // 分享面板保存按钮 Hook (新增)
+                // 只保留必要的两个 Hook：
+                // - FeedHook：记录当前 Aweme（仅 getAid/getVideo/getAwemeType 入口）
+                // - SharePanelHook：分享面板「保存到相册」按钮
+                //
+                // v1.3.0 已移除 CommentHook / LivePhotoHook / DownloadHook /
+                // DownloadDialogHook / ShareHook：
+                // 它们依赖的 ImageModel/DownloadManager 类已消失，且包含全局点击 Hook、
+                // 自动批量下载等高风险行为，待按新模型重写后再考虑恢复。
+                FeedHook(),
+                SharePanelHook()
             )
 
             var successCount = 0

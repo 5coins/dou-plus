@@ -31,6 +31,12 @@ object ContextHelper {
     /** 是否已初始化 */
     private var initialized = false
 
+    /** 日志去重（抖音会创建多个 Application 实例） */
+    @Volatile
+    private var appLogPrinted = false
+    @Volatile
+    private var activityLogPrinted = false
+
     /** LSPosed 2.x 中 Application 的完整类名 */
     private const val APPLICATION_CLASS = "android.app.Application"
     private const val ACTIVITY_CLASS = "android.app.Activity"
@@ -70,7 +76,10 @@ object ContextHelper {
                     try {
                         val app = param.thisObject as Application
                         applicationContext = app.applicationContext
-                        HookUtils.log("ContextHelper: 通过 Application.onCreate 获取 Context")
+                        if (!appLogPrinted) {
+                            appLogPrinted = true
+                            HookUtils.log("ContextHelper: 通过 Application.onCreate 获取 Context")
+                        }
                     } catch (t: Throwable) {
                         HookUtils.log("ContextHelper: Application Hook 失败: ${t.message}")
                     }
@@ -93,7 +102,10 @@ object ContextHelper {
                         if (applicationContext == null) {
                             val activity = param.thisObject as android.app.Activity
                             applicationContext = activity.applicationContext
-                            HookUtils.log("ContextHelper: 通过 Activity.onCreate 获取 Context")
+                            if (!activityLogPrinted) {
+                                activityLogPrinted = true
+                                HookUtils.log("ContextHelper: 通过 Activity.onCreate 获取 Context")
+                            }
                         }
                     } catch (_: Throwable) { }
                 }
