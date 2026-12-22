@@ -106,7 +106,7 @@ Hook 数量建议：只挂需要的入口。38.7.0 上 `Aweme` 有 1134 个 decl
 ## 5. 验证清单（升级抖音后跑一遍）
 
 1. 构建安装，启用模块 + 作用域抖音，**确认抖音不在 Magisk denylist**
-2. `logcat -b all | grep -a "Dou+"` 应出现 `Dou+ v1.4.1`、`FeedHook: hooked Aweme.getAid()/getVideo()/getAwemeType()`、
+2. `logcat -b all | grep -a "Dou+"` 应出现 `Dou+ v1.5.0`、`FeedHook: hooked Aweme.getAid()/getVideo()/getAwemeType()`、
    `SharePanelHook 初始化成功`
 3. 视频：打开分享面板 → 出现「保存到相册」→ 点击 → `Movies/Dou+` 生成 `douplus_<aid>.mp4`：
    - 文件头 `ftyp`、能被播放器/OpenCV 打开
@@ -176,3 +176,19 @@ Hook 数量建议：只挂需要的入口。38.7.0 上 `Aweme` 有 1134 个 decl
   - 候选顺序：ratio 升级 → 播放流 → download 去水印 → 画质档（bvc2 等最后）；
   - 不请求 1080p（避免回退 540p 反而变差）；请求失败会继续尝试后续候选。
   - 系统 MediaCodec 无 bvc2 解码器（VVC/bvc/bytevc 查询均为 0），所以不能直接保存 bvc2 档位。
+
+
+## 9. 设置页 Material 3（v1.5.0 实测）
+
+- 主题 `Theme.DouPlus` 继承 `Theme.Material3.DayNight.NoActionBar`；
+  `DouPlusApp` 在 `onCreate` 调用 `DynamicColors.applyToActivitiesIfAvailable`，
+  Android 12+ 自动取壁纸色（本机 Android 14 实测取到棕色调），低版本回退 M3 基础配色
+- 页面结构：`MaterialToolbar` + `NestedScrollView` + `MaterialCardView`（Filled/Outlined 分组）+
+  `MaterialSwitch` + `MaterialAlertDialogBuilder` + `TextInputLayout`（OutlinedBox）
+- 旧 `PreferenceFragment` 与 `res/xml/prefs.xml` 已删除；设置读写仍走 `DouSettings`，
+  抖音进程读取仍走 `SettingsReceiver` 显式广播，链路未变
+- 真机验证：
+  - 开关切换后杀进程重开仍保留（显示通知开关）
+  - 下载质量对话框可选中等画质，页面“当前”摘要同步更新
+  - 保存目录对话框输入 `DouPlusM3` 后确认，页面摘要更新
+  - 抖音内保存日志出现 `quality=medium dir=DouPlusM3`，文件落到 `Movies/DouPlusM3`

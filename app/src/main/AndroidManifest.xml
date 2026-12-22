@@ -11,9 +11,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
+        android:name=".DouPlusApp"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
-        android:theme="@style/Theme.MaterialComponents.DayNight.DarkActionBar">
+        android:theme="@style/Theme.DouPlus">
 
         <!-- 给抖音进程同步回传模块设置（显式有序广播，不受包可见性限制） -->
         <receiver

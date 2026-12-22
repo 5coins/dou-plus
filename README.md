@@ -2,7 +2,7 @@
 
 基于 LSPosed/Xposed 框架的 Android 模块，为抖音提供无水印保存和增强功能。
 
-## 当前状态（v1.4.1）
+## 当前状态（v1.5.0）
 
 适配抖音 **38.7.0**（Android 14 / LSPosed 2.2.3 实测）。
 
@@ -37,6 +37,8 @@ v1.4.0 延续“删繁就简”的重构：删除了依赖 `/playwm/` 的旧 URL
   - 保存提示 Toast / 保存完成（或失败）通知
   - 跨进程读取：抖音进程通过**显式有序广播**同步读取模块设置
     （Android 11+ 的包可见性会拦截 ContentProvider，`forceQueryable` 实测也无效）
+  - **设置页 Material 3（v1.5.0）**：Material 3 DayNight + Android 12+ 动态取色（Material You），
+    卡片分组、MaterialSwitch、Material 输入框/单选对话框；旧 PreferenceFragment 已移除
 - 保存位置：`Movies/<设置目录>`、`Pictures/<设置目录>`（Android 10+ 走 MediaStore）
 
 ### 兼容性要点（抖音 38.7.0 实测）
@@ -93,12 +95,13 @@ ARM64 主机（如手机上的 proot Ubuntu）若 SDK 自带 aapt2 为 x86_64，
 ```
 app/src/main/java/com/xposed/douyinhelper/
 ├── MainHook.kt                  # 模块入口（只挂 FeedHook / SharePanelHook）
+├── DouPlusApp.kt                # Application（Android 12+ 动态取色）
 ├── hook/
 │   ├── BaseHook.kt              # Hook 基础接口
 │   ├── FeedHook.kt              # 记录当前 Aweme（getAid/getVideo/getAwemeType）
 │   └── SharePanelHook.kt        # 分享面板注入「保存到相册」
 ├── ui/
-│   ├── SettingsActivity.kt      # 设置页面
+│   ├── SettingsActivity.kt      # Material 3 设置页面
 │   └── DouSettings.kt           # 设置管理
 ├── provider/
 │   └── SettingsReceiver.kt      # 给抖音进程回传设置（显式有序广播）

@@ -5,6 +5,18 @@
 
     <!-- 设置页面标题 -->
     <string name="settings_title">Dou+ 设置</string>
+    <string name="settings_subtitle">抖音无水印保存</string>
+    <string name="settings_section_media">媒体</string>
+    <string name="settings_section_storage">存储</string>
+    <string name="settings_section_ui">界面</string>
+    <string name="settings_section_about">关于</string>
+    <string name="settings_about_title">关于 Dou+</string>
+    <string name="settings_current_format">当前：%1$s</string>
+    <string name="settings_version_format">版本 %1$s · 适配抖音 38.7</string>
+    <string name="settings_note">修改后立即生效：抖音内保存时会读取这里的设置。保存目录仅允许单层目录名，斜杠等非法字符会被替换。</string>
+    <string name="settings_dir_helper">保存在 Movies/Pictures 下的这个子目录</string>
+    <string name="settings_dir_input_hint">子目录名称</string>
+    <string name="settings_dir_empty_error">目录名不能为空</string>
 
     <!-- 分类标题 -->
     <string name="category_media">媒体</string>
