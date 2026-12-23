@@ -4,7 +4,7 @@
 
 ## 当前状态（v1.6.2）
 
-适配抖音 **38.7.0**（Android 14 / LSPosed 2.2.3 实测）。
+适配抖音（Douyin）**38.7.0**（Android 14 / LSPosed 2.2.3 实测）。
 
 v1.4.0 延续“删繁就简”的重构：删除了依赖 `/playwm/` 的旧 URL 策略、Aweme 全 getter Hook、
 自动批量下载类 Hook，只保留可靠链路。
