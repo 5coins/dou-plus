@@ -60,6 +60,12 @@ class SettingsActivity : AppCompatActivity() {
             { DouSettings.isShowNotification() },
             { DouSettings.setShowNotification(it) }
         )
+        bindSwitch(
+            R.id.row_filter_ads,
+            R.id.sw_filter_ads,
+            { DouSettings.isFilterAds() },
+            { DouSettings.setFilterAds(it) }
+        )
 
         findViewById<View>(R.id.row_save_directory).setOnClickListener { showDirectoryDialog() }
         findViewById<View>(R.id.row_quality).setOnClickListener { showQualityDialog() }

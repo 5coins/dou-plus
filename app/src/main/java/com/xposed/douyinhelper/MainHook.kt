@@ -2,6 +2,8 @@ package com.xposed.douyinhelper
 
 import android.app.Application
 import android.content.Context
+import com.xposed.douyinhelper.hook.AdFilterHook
+import com.xposed.douyinhelper.hook.BaseHook
 import com.xposed.douyinhelper.hook.FeedHook
 import com.xposed.douyinhelper.hook.SharePanelHook
 import com.xposed.douyinhelper.util.ContextHelper
@@ -28,7 +30,7 @@ class MainHook : IXposedHookLoadPackage {
     companion object {
         const val LOG_TAG = "Dou+"
         const val TARGET_PACKAGE = "com.ss.android.ugc.aweme"
-        const val MODULE_VERSION = "1.6.4"
+        const val MODULE_VERSION = "1.6.5"
     }
 
     private val injectionToastShown = AtomicBoolean(false)
@@ -47,18 +49,22 @@ class MainHook : IXposedHookLoadPackage {
             ContextHelper.init(lpparam)
             VvicDecoder.init(lpparam.classLoader)
 
-            val hooks = listOf(
-                // 只保留必要的两个 Hook：
+            val hooks = mutableListOf<BaseHook>(
+                // 只保留必要的 Hook：
                 // - FeedHook：记录当前 Aweme（仅 getAid/getVideo/getAwemeType 入口）
+                // - AdFilterHook：仅主进程，按设置过滤信息流广告
                 // - SharePanelHook：分享面板「保存到相册」按钮
                 //
                 // v1.3.0 已移除 CommentHook / LivePhotoHook / DownloadHook /
                 // DownloadDialogHook / ShareHook：
                 // 它们依赖的 ImageModel/DownloadManager 类已消失，且包含全局点击 Hook、
                 // 自动批量下载等高风险行为，待按新模型重写后再考虑恢复。
-                FeedHook(),
-                SharePanelHook()
+                FeedHook()
             )
+            if (lpparam.processName == TARGET_PACKAGE) {
+                hooks.add(AdFilterHook())
+            }
+            hooks.add(SharePanelHook())
 
             var successCount = 0
             var failCount = 0

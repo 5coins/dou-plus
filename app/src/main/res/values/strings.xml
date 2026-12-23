@@ -1,18 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Dou+</string>
-    <string name="xposed_description">抖音增强工具 - 分享面板保存无水印视频/图集（适配抖音 38.7）</string>
+    <string name="xposed_description">抖音增强工具 - 分享面板保存无水印视频/图集（适配抖音 41.7）</string>
 
     <!-- 设置页面标题 -->
     <string name="settings_title">Dou+ 设置</string>
     <string name="settings_subtitle">抖音无水印保存</string>
     <string name="settings_section_media">媒体</string>
     <string name="settings_section_storage">存储</string>
+    <string name="settings_section_ads">广告</string>
     <string name="settings_section_ui">界面</string>
     <string name="settings_section_about">关于</string>
     <string name="settings_about_title">关于 Dou+</string>
     <string name="settings_current_format">当前：%1$s</string>
-    <string name="settings_version_format">版本 %1$s · 适配抖音 38.7</string>
+    <string name="settings_version_format">版本 %1$s · 适配抖音 41.7</string>
     <string name="settings_note">修改后立即生效：抖音内保存时会读取这里的设置。保存目录仅允许单层目录名，斜杠等非法字符会被替换。</string>
     <string name="settings_dir_helper">保存在 Movies/Pictures 下的这个子目录</string>
     <string name="settings_dir_input_hint">子目录名称</string>
@@ -34,6 +35,10 @@
 
     <string name="pref_download_quality_title">下载质量</string>
     <string name="pref_download_quality_summary">最高画质优先分辨率，中等/省流量按短边限制到 720p/540p</string>
+
+    <!-- 广告过滤 -->
+    <string name="pref_filter_ads_title">过滤信息流广告</string>
+    <string name="pref_filter_ads_summary">过滤视频广告与直播电商卡片广告</string>
 
     <!-- 界面 -->
     <string name="pref_show_toast_title">显示提示</string>

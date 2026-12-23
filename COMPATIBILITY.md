@@ -279,7 +279,7 @@ Hook 数量建议：只挂需要的入口。38.7.0 上 `Aweme` 有 1134 个 decl
 
 - `MainHook.handleLoadPackage` 在 `FeedHook`、`SharePanelHook` 全部 `init` 成功、
   `failCount == 0` 且 `lpparam.processName == com.ss.android.ugc.aweme` 时安排一次
-  Toast「Dou+ v<模块版本> 已注入成功」（当前 v1.6.4）
+  Toast「Dou+ v<模块版本> 已注入成功」（当前 v1.6.5）
 - 模块加载时 `Application` 可能尚未创建：若 `ContextHelper.getContext()` 为空，
   额外 Hook `android.app.Application.onCreate`，在回调里用 `applicationContext` 显示
 - `AtomicBoolean` 保证主进程只显示一次；`HookUtils.showToast` 负责切回主线程
@@ -332,3 +332,26 @@ Hook 数量建议：只挂需要的入口。38.7.0 上 `Aweme` 有 1134 个 decl
   `dou_plus_sticker_ui` SharedPreferences。
 - 已实测：41.7.0 视频保存（含 H.264/H.265 播放流修复）、实况保存、动态表情源、
   GIF/WebP 保存及源格式开关；评论图片/实况面板的 41.7 参数类已接入，尚未逐项点验。
+
+## 15. 信息流广告过滤（v1.6.5）
+
+41.7.0 实测有两类信息流广告：
+
+- **视频广告**：`Aweme.isAd == true`（`@SerializedName("is_ads")`），`awemeRawAd`
+  字段可能为 `null`；实测 5 条广告均为 `awemeType=0` 或 `68`，`isAd=true`，`rawAd=null`。
+- **直播/电商卡片广告**：`awemeType == 145`，`isAd=false`，作者和描述为空，
+  `AwemeRawAdExtensions.getAwemeRawAd(aweme)` 用于读取广告模型；例如
+  `id=1042191005846223139` 的分享面板只有 `audio/mp4` 流（`play_addr=0x0`），
+  没有视频流，因此对它点「保存视频」会失败。
+
+过滤实现（`AdFilterHook`）：
+
+- Hook `FeedItemList` 的 `getItems` / `getItemsP` / `getItemsNotNull`，在列表返回前直接
+  从底层 `List` 移除广告条目，这样后续直接访问 `FeedItemList.items` 字段的代码也看不到广告。
+- 判定条件：`isAd == true`，或 `awemeRawAd` 字段非空，或
+  `AwemeRawAdExtensions.getAwemeRawAd(aweme)` 非空，或 `awemeType == 145`。
+- 设置项「过滤信息流广告」：设置页「广告」分组，默认开启；通过
+  `DouSettings` → `SettingsReceiver` 广播 → `ModuleConfig.filterAds` 传入抖音进程，
+  由 `AdFilterHook` 读取。关闭后恢复原始信息流。
+- 仅做客户端展示过滤，广告请求仍由服务端下发；不修改服务端计数。
+- `awemeType=145` 目前按广告卡片类型整体过滤，若误伤正常卡片可在设置里关闭开关。

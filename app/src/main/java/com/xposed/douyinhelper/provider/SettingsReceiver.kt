@@ -27,6 +27,7 @@ class SettingsReceiver : BroadcastReceiver() {
             putBoolean("show_toast", DouSettings.isShowToast())
             putBoolean("show_notification", DouSettings.isShowNotification())
             putBoolean("save_live_photo_video", DouSettings.isAutoSaveLivePhoto())
+            putBoolean("filter_ads", DouSettings.isFilterAds())
         }
         setResultCode(Activity.RESULT_OK)
         setResultExtras(extras)

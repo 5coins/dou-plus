@@ -22,6 +22,7 @@ object DouSettings {
     private const val KEY_DOWNLOAD_QUALITY = "download_quality"
     private const val KEY_SHOW_TOAST = "show_toast"
     private const val KEY_SHOW_NOTIFICATION = "show_notification"
+    private const val KEY_FILTER_ADS = "filter_ads"
 
     // ==================== 默认值 ====================
     private const val DEFAULT_AUTO_SAVE_VIDEO = true
@@ -32,6 +33,7 @@ object DouSettings {
     private const val DEFAULT_DOWNLOAD_QUALITY = "high"
     private const val DEFAULT_SHOW_TOAST = true
     private const val DEFAULT_SHOW_NOTIFICATION = true
+    private const val DEFAULT_FILTER_ADS = true
 
     @Volatile
     private var prefs: SharedPreferences? = null
@@ -137,6 +139,16 @@ object DouSettings {
 
     fun setShowNotification(enabled: Boolean) {
         getPrefs().edit().putBoolean(KEY_SHOW_NOTIFICATION, enabled).apply()
+    }
+
+    // ==================== 信息流广告过滤 ====================
+
+    fun isFilterAds(): Boolean {
+        return getPrefs().getBoolean(KEY_FILTER_ADS, DEFAULT_FILTER_ADS)
+    }
+
+    fun setFilterAds(enabled: Boolean) {
+        getPrefs().edit().putBoolean(KEY_FILTER_ADS, enabled).apply()
     }
 
     // ==================== 批量操作 ====================

@@ -2,7 +2,7 @@
 
 基于 LSPosed/Xposed 框架的 Android 模块，为抖音提供无水印保存和增强功能。
 
-## 当前状态（v1.6.4）
+## 当前状态（v1.6.5）
 
 适配抖音（Douyin）**41.7.0**（versionCode 410701，Android 14 / LSPosed 2.2.3 实测），
 并保留 38.7.0 兼容分支。
@@ -12,6 +12,10 @@ v1.4.0 延续“删繁就简”的重构：删除了依赖 `/playwm/` 的旧 URL
 
 ### 已实现
 
+- **信息流广告过滤（v1.6.5）**：Hook `FeedItemList` 的 `getItems` / `getItemsP` /
+  `getItemsNotNull`，移除 `Aweme.isAd=true`、带 `awemeRawAd`（含
+  `AwemeRawAdExtensions`）以及 `awemeType=145` 的直播电商卡片；设置页提供
+  「广告 → 过滤信息流广告」开关，默认开启。广告仍由服务端下发，过滤只影响客户端展示
 - **抖音 41.7.0 适配（v1.6.4）**：
   - `SharePanelDialog` 的 `getSharePackage()` 改为 `LJLZ()`，配置字段由
     `sharePanelConfig` 改为 `b`（`b.LIZIZ`）；`ShareUtilImpl` 静态入口由 `LJJJJZI()`
@@ -26,7 +30,7 @@ v1.4.0 延续“删繁就简”的重构：删除了依赖 `/playwm/` 的旧 URL
   的 `SharePackage` 取作品，修复视频/图集/实况保存串到预加载作品的问题；评论仍走
   `CommentActionParams`
 - **启动注入提示（v1.6.2 起）**：抖音主进程的 Hook 全部加载成功后显示一次 Toast，
-  内容为模块当前版本（当前「Dou+ v1.6.4 已注入成功」）；只在主进程、加载无失败时显示
+  内容为模块当前版本（当前「Dou+ v1.6.5 已注入成功」）；只在主进程、加载无失败时显示
 - **api-play ratio 升级（v1.4.1）**：当画质档位分辨率高于播放流（如只有 576p 播放流、720p 仅在 bvc2 档位）时，
   对去 watermark 的 api-play 地址把 `ratio` 改为 `720p`，服务端会返回 **720×1280 H.264 无水印**流
   （实测签名不校验 ratio；1080p 请求会被回退到 540p，所以只升 720p）
@@ -68,6 +72,7 @@ v1.4.0 延续“删繁就简”的重构：删除了依赖 `/playwm/` 的旧 URL
   - 保存目录（单层目录名，非法字符自动替换；默认 `Dou+`）
   - 下载质量：最高 / 中等(≤720p) / 省流量(≤540p)，按视频短边限制
   - 实况照片同时保存视频开关
+  - **过滤信息流广告（v1.6.5）**：设置页「广告」分组提供开关，默认开启；关闭后恢复原始信息流
   - 保存提示 Toast / 保存完成（或失败）通知
   - 跨进程读取：抖音进程通过**显式有序广播**同步读取模块设置
     （Android 11+ 的包可见性会拦截 ContentProvider，`forceQueryable` 实测也无效）
