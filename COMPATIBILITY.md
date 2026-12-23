@@ -87,7 +87,7 @@ Hook 数量建议：只挂需要的入口。38.7.0 上 `Aweme` 有 1134 个 decl
     得到 `HeifData{error=0,width=1920,height=2592,data=19,906,560 bytes}`
   - 取 Bitmap 不调用 `HeifData.newBitmap()`（依赖 `X.0bOs`），而是复刻同样逻辑：
     `Bitmap.createBitmap(width, height, ARGB_8888)` + `copyPixelsFromBuffer(ByteBuffer.wrap(data))`
-  - 落盘：`Bitmap.CompressFormat.WEBP_LOSSLESS`（API 30+，实测 1920×2592 约 3.2MB）或 PNG
+  - 落盘：v1.6.1 起统一转为 JPEG q95（分辨率保持 1920×2592），不再保存无损 WebP/PNG
   - 若该类不存在或解码失败，回退到 `urlList` 的 q80 JPEG（1692×2284）
   - 注意：此链路依赖抖音内部类/库（当前版本稳定保留），升级后需回归；HDR gain map 未处理（8bit RGBA）
 - 实况：`ImageUrlStruct.video` 非空时额外用视频候选逻辑下载 `.mp4`。
@@ -120,11 +120,10 @@ Hook 数量建议：只挂需要的入口。38.7.0 上 `Aweme` 有 1134 个 decl
 
 ## 6. 已知未验证/待办
 
-- 实况照片（`ImageUrlStruct.video` 路径）尚未在真实实况作品上验证
 - 不同视频/不同会话的档位可能不同（同一作品见过 576p 播放流 + 720p bvc2，也见过 720p H.265 播放流）；
   已实测 1080p `_playAddr`、576p 播放流 + ratio 升级到 720p H.264、720p H.265 播放流、
   540p downloadAddr 几条路径
-- 评论区/下载弹窗/分享 Intent 等旧 Hook 已移除，待按新模型重写
+- 评论区长按菜单的实况视频链路已在 v1.6.1 重写；下载弹窗、分享 Intent 等旧 Hook 仍未恢复
 
 ## 7. 设置跨进程（v1.4.0 实测）
 
@@ -203,14 +202,73 @@ Hook 数量建议：只挂需要的入口。38.7.0 上 `Aweme` 有 1134 个 decl
   - 1 张图 → `保存原图` / `无水印 · 原图直出`
   - 多张图 → `保存全部 N 张原图` / `无水印 · 原图直出`
   - 1 张图且带 `video` 字段 → `保存实况照片` / `无水印 · 图片 + 视频`
-- 样式：使用 `android.R.attr.textColorPrimary` 低透明度（alpha 24/255）做圆角容器，
-  `RippleDrawable` 波纹；标题/图标用文字主色，副标题用文字次色。**不取 colorAccent**
-  （最初用抖音强调色会显粉，用户反馈突兀后改为中性色）
+- 样式：中性色圆角容器 + `RippleDrawable` 波纹。v1.6.1 起文字主色优先从分享面板自身
+  可见的原生 TextView 采样（再回退到 Context 主题色），避免「分享给」弹窗的 Context
+  主题反色导致白字白底；**不取 colorAccent**
 - 状态：
   - 点击后禁用点击，显示 `ProgressBar` + `正在保存…` / `请稍候`
   - 图集每完成一张更新 `正在保存 i/N…`
-  - 全部完成 → `已保存 ✓` / `已保存到相册`，1.8s 后恢复原按钮
+  - 全部完成 → 绿色 `已保存 ✓` / `已保存到相册`，保持到面板重新创建
   - 失败 → `保存失败，点此重试` / `部分保存失败，点此重试`，2.2s 后恢复
 - 去重：`BUTTON_TAG`；已有按钮再次命中分享面板时刷新动态文案（`SaveRowHolder` 存在
   `R.id.dou_plus_row_holder` keyed tag 中）
+- v1.6.1 首次点击若作品媒体尚未填充好，会自动每 300ms 重试解析，最多 20 次，
+  不再要求用户点第二次
 - 验证：视频/图集分享面板截图正常；`正在保存…` 与 `已保存 ✓` 状态正常；保存流程与日志无回归
+
+
+## 11. 评论区图片/实况/表情（v1.6.1）
+
+### 评论图片
+
+- 长按评论图片的「分享评论给」面板：原生「保存到相册」行标题被找到后替换为
+  「保存评论图片」行，原行隐藏；评论按钮使用独立 tag `dou_plus_comment_btn`
+- 部分评论实况图的长按菜单没有原生「保存到相册」行（只有「转发评论到日常」「复制该评论」
+  「举报」「识别图片」「搜索」）。v1.6.1 会在「转发评论到日常」等锚点所在的 `LinearLayout`
+  （资源 id `5xk`）中插入自己的保存按钮；此时不隐藏任何原生行
+- 为覆盖这类菜单，除 `SaveImageActionItem` 外还 Hook `CommentActionParams` 构造函数，
+  缓存最新的当前评论参数（`LJIIIIZZ` 是 `Comment`）
+- 原图 URL 来自当前查看器 `ImageView.getController().getImageRequest().getSourceUri()`
+  （`RemoteImageView` / `AssembleScaleView` + Fresco），默认下载原图并转为 JPEG q95
+- 实测同一评论图片在 `image_config` 缓存中有两档：
+  - 缩略图：`medium-heic:494:369`，494×369，`sc=thumb`
+  - 查看器大图：`kuchen-heic:q86`，1454×1108，`sc=image`
+- 修改 URL 的 `q`、模板或去掉模板会被签名校验拒绝（403），当前 1454×1108 即接口可得的最高档；
+  评论区图片没有视频式多档清晰度菜单
+- 评论图片默认保存为 `.jpg`，保存成功不弹 Toast/通知，仅保持绿色按钮
+
+### 评论实况图
+
+- 相关类：
+  - 旧/Gson 模型：`com.ss.android.ugc.aweme.comment.model.CommentImageStruct`
+    （`originUrl` / `cropUrl` / `mediumUrl` / `thumbUrl` / `downloadUrl` + `liveVideo`）
+  - 实况视频：`com.ss.android.ugc.aweme.comment.model.CommentImageLiveVideoStruct`
+    （`vid`、`url_list`、`duration`、`size`）
+  - KMP 模型：`com.bytedance.kmp.aweme.CommentImageStruct`（5 个 UrlModel + `LJFF`）
+    与 `com.bytedance.kmp.aweme.CommentLivePhotoStruct`（`vid`、`content`、`url_list`、
+    `duration`、`definition`、`size`）
+- 长按菜单的保存项是
+  `com.ss.android.ugc.aweme.comment.manager.longclickaction.actions.SaveImageActionItem`，
+  构造参数 `CommentActionParams` 的 `LJIIIIZZ` 是当前评论对象；Hook 构造函数缓存最新参数
+- 无原生保存行的菜单通过上文的 `CommentActionParams` 构造 Hook 取得当前评论；注入按钮的
+  文案会根据评论是否带实况视频显示「保存评论实况」或「保存评论图片」
+- 保存时按当前图片资源 ID 匹配评论图片结构，图片取 `originUrl`（优先），视频取 `liveVideo.urlList`，
+  命名为 `douplus_comment_<时间戳>.jpg` + `douplus_comment_<时间戳>_live.mp4`
+- 选图时按屏幕内可见面积计算，避免选中 ViewPager 预加载的下一张评论图
+
+### 评论表情
+
+- 表情预览页按 `分享表情` / `添加表情` / `相似表情` 定位；注入「保存表情」按钮
+- 从 `RemoteImageView` 的 Fresco `ImageRequest` 取源地址。实测源 URL 为 `.heif` 且带
+  `sc=sticker_heif`，直接下载返回 GIF89a（约 814 KB）；去掉 `sc` 会返回 HEIF（不动的静图）
+- 因此表情保存前强制补/改 `sc=sticker_heif`：返回 GIF 时直接保存 `.gif`；
+  实测静态表情在同参数下返回 `image/heic`（几 KB），v1.6.1 转 JPG q95 保存
+- 动态表情的源不一定是 GIF：实测部分 URL 在 `sc=sticker_heif` 下仍返回
+  `ftyp msf1` 的 HEIF 动画序列（约 27 KB～1.4 MB，改 sc/format 参数均无效）。
+  v1.6.1 用抖音自带：
+  - `com.bytedance.fresco.animatedheif.HeifImage`：`create(byte[])`、`getFrameCount()`、
+    `getFrameDurations()`、`getFrame(i)`、`getWidth()/getHeight()`、`dispose()`
+  - `com.bytedance.fresco.animatedheif.HeifFrame`：`renderFrame(w,h,bitmap)`、
+    `getXOffset/getYOffset`、`isBlendWithPreviousFrame()`、`shouldDisposeToBackgroundColor()`
+  逐帧合成后用 `com.squareup:gifencoder:0.10.1` 编为 GIF（白色背景；库不支持透明）。
+  单帧 HEIF 仍转 JPG；GIF 编码失败/原图下载失败才回退当前帧 JPG
