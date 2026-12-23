@@ -274,17 +274,17 @@ Hook 数量建议：只挂需要的入口。38.7.0 上 `Aweme` 有 1134 个 decl
   单帧 HEIF 仍转 JPG；GIF 编码失败/原图下载失败才回退当前帧 JPG
 
 
-## 12. 启动注入提示（v1.6.2）
+## 12. 启动注入提示（v1.6.2 起）
 
 - `MainHook.handleLoadPackage` 在 `FeedHook`、`SharePanelHook` 全部 `init` 成功、
   `failCount == 0` 且 `lpparam.processName == com.ss.android.ugc.aweme` 时安排一次
-  Toast「Dou+ v1.6.2 已注入成功」
+  Toast「Dou+ v<模块版本> 已注入成功」（当前 v1.6.3）
 - 模块加载时 `Application` 可能尚未创建：若 `ContextHelper.getContext()` 为空，
   额外 Hook `android.app.Application.onCreate`，在回调里用 `applicationContext` 显示
 - `AtomicBoolean` 保证主进程只显示一次；`HookUtils.showToast` 负责切回主线程
 
 
-## 13. 作品分享面板作品对象捕获（v1.6.2 后修复，未另发版本）
+## 13. 作品分享面板作品对象捕获（v1.6.3）
 
 - 问题：`FeedHook` 通过 `Aweme.getAid()/getVideo()/getAwemeType()` 更新
   `MediaCache.currentAweme`，抖音预加载/推荐流会频繁调用这些 getter，导致保存按钮
