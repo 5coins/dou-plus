@@ -1,11 +1,13 @@
 package com.xposed.douyinhelper.util
 
 import android.app.Application
+import android.app.Activity
 import android.content.Context
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage
+import java.lang.ref.WeakReference
 
 /**
  * Context 获取工具
@@ -27,6 +29,10 @@ object ContextHelper {
     /** 缓存的 Application Context */
     @Volatile
     private var applicationContext: Context? = null
+
+    /** 当前前台 Activity（用于首次扫描进度提示） */
+    @Volatile
+    private var currentActivity: WeakReference<Activity>? = null
 
     /** 是否已初始化 */
     private var initialized = false
@@ -99,8 +105,9 @@ object ContextHelper {
             XposedBridge.hookAllMethods(activityClass, "onCreate", object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     try {
+                        val activity = param.thisObject as? Activity ?: return
+                        currentActivity = WeakReference(activity)
                         if (applicationContext == null) {
-                            val activity = param.thisObject as android.app.Activity
                             applicationContext = activity.applicationContext
                             if (!activityLogPrinted) {
                                 activityLogPrinted = true
@@ -108,6 +115,14 @@ object ContextHelper {
                             }
                         }
                     } catch (_: Throwable) { }
+                }
+            })
+            XposedBridge.hookAllMethods(activityClass, "onResume", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    try {
+                        val activity = param.thisObject as? Activity ?: return
+                        currentActivity = WeakReference(activity)
+                    } catch (_: Throwable) {}
                 }
             })
         }
@@ -133,6 +148,11 @@ object ContextHelper {
         return applicationContext ?: tryGetContextByReflection()
             ?: throw IllegalStateException("Context 尚未初始化，请确保抖音已启动")
     }
+
+    /**
+     * 当前前台 Activity（弱引用）；用于扫描进度弹窗等需要窗口的 UI。
+     */
+    fun getCurrentActivity(): Activity? = currentActivity?.get()
 
     /**
      * 通过反射尝试获取当前 Application
@@ -175,6 +195,7 @@ object ContextHelper {
      */
     fun reset() {
         applicationContext = null
+        currentActivity = null
         initialized = false
     }
 }

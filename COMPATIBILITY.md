@@ -1,7 +1,8 @@
 # 抖音兼容性笔记
 
-> 最近验证：2026-12-22，抖音 **38.7.0**（versionCode 380701，targetSdk 34，59 个 dex）
+> 最近验证：2026-12-23，抖音 **41.7.0**（versionCode 410701，targetSdk 34）
 > 环境：OnePlus Ace 3V / Android 14 / LSPosed 2.2.3 (7982) / Magisk 31.1
+> 第 1–13 节为 38.7.0 历史笔记；41.7.0 适配见第 14 节。
 
 本文记录 38.7.0 的关键结构，便于后续版本适配。改动前先跑一遍下面的“验证清单”。
 
@@ -278,7 +279,7 @@ Hook 数量建议：只挂需要的入口。38.7.0 上 `Aweme` 有 1134 个 decl
 
 - `MainHook.handleLoadPackage` 在 `FeedHook`、`SharePanelHook` 全部 `init` 成功、
   `failCount == 0` 且 `lpparam.processName == com.ss.android.ugc.aweme` 时安排一次
-  Toast「Dou+ v<模块版本> 已注入成功」（当前 v1.6.3）
+  Toast「Dou+ v<模块版本> 已注入成功」（当前 v1.6.4）
 - 模块加载时 `Application` 可能尚未创建：若 `ContextHelper.getContext()` 为空，
   额外 Hook `android.app.Application.onCreate`，在回调里用 `applicationContext` 显示
 - `AtomicBoolean` 保证主进程只显示一次；`HookUtils.showToast` 负责切回主线程
@@ -304,3 +305,30 @@ Hook 数量建议：只挂需要的入口。38.7.0 上 `Aweme` 有 1134 个 decl
   `分享面板绑定作品 id=<对应作品>`，保存结果与该作品一致
 - 评论图片/实况仍用 `CommentActionParams.Comment` 和 `CommentImageStruct`（评论面板
   不经过 `SharePanelDialog`）；评论表情仍走预览页源 URL
+
+## 14. 抖音 41.7.0 适配（v1.6.4）
+
+- `SharePanelDialog`：`getSharePackage()` 改为 `LJLZ()`；配置字段 `sharePanelConfig`
+  改为 `b`，`SharePackage` 位于 `b.LIZIZ`。保留旧方法与字段回退。
+- `ShareUtilImpl` 静态入口：`LJJJJZI()` 改为 `LJLIIL()`。
+- 评论参数：`CommentActionParams` 不存在，改为 `X.0cXh`，字段 `LJIIIIZZ` 类型为
+  `Comment`；保留旧类兼容，并从 `SaveImageActionItem` 构造参数动态推导评论参数类。
+- `Video` 字段被混淆：`play_addr` → `a`、`play_addr_265` → `b`、`play_addr_h264` → `d`、
+  `play_addr_lowbr` → `O`、`download_addr` → `v`。改为按 Gson `@SerializedName`
+  注解定位字段，优先标准 H.264/H.265 播放流，bvc2 只作最后兜底。
+  - 修复前 41.7.0 日志：`播放流=0`，保存文件内部 codec 为 `bvc2`，普通播放器不可读。
+  - 修复后实测：`7719862679746410746` 输出 `hvc1`，`7721361724745739257` 输出 `avc1`。
+- DexKit 2.3.1 自定位：首次启动扫描 `SharePanelDialog` 中返回 `SharePackage` 的无参方法和
+  `ShareUtilImpl` 中返回 `IShareUtilService` 的静态入口；结果按目标 versionCode 缓存在目标
+  进程 SharedPreferences `dou_plus_dex_locator`。扫描期间显示「Dou+ 首次适配」进度弹窗，
+  完成/失败自动关闭；失败回退硬编码候选。LSPosed 下需显式
+  `System.loadLibrary("dexkit")`。
+- 动态表情：`EmojiDetailDialogNew` 的 `e.LIZ` 是 `Emoji`，动态源为
+  `animateUrl`（`@SerializedName("animate_url")`）；旧 Fresco 源无法获取时改从该模型取源。
+  动态 HEIF 用 `HeifImage/HeifFrame` 转 GIF；动态 WebP 解析 RIFF/VP8X/ANIM/ANMF，
+  逐帧重建静态 WebP 后用 `BitmapFactory` 解码并编码 GIF。
+  表情预览的「保存表情」按钮下方新增「保留源文件格式」开关：默认关闭（动图转 GIF、
+  静图转 JPG），开启后按源格式保存 WebP/HEIF/HEIC；状态保存在目标进程
+  `dou_plus_sticker_ui` SharedPreferences。
+- 已实测：41.7.0 视频保存（含 H.264/H.265 播放流修复）、实况保存、动态表情源、
+  GIF/WebP 保存及源格式开关；评论图片/实况面板的 41.7 参数类已接入，尚未逐项点验。

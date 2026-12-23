@@ -29,10 +29,13 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.Switch
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.xposed.douyinhelper.R
 import com.xposed.douyinhelper.util.AnimatedHeifConverter
+import com.xposed.douyinhelper.util.AnimatedWebpConverter
+import com.xposed.douyinhelper.util.DexCompatLocator
 import com.xposed.douyinhelper.util.HookUtils
 import com.xposed.douyinhelper.util.MediaCache
 import com.xposed.douyinhelper.util.MediaDownloader
@@ -70,6 +73,9 @@ class SharePanelHook : BaseHook {
         private const val BUTTON_TAG = "dou_plus_save_btn"
         private const val COMMENT_BUTTON_TAG = "dou_plus_comment_btn"
         private const val STICKER_BUTTON_TAG = "dou_plus_sticker_btn"
+        private const val STICKER_SOURCE_SWITCH_TAG = "dou_plus_sticker_source_switch"
+        private const val STICKER_UI_PREFS = "dou_plus_sticker_ui"
+        private const val STICKER_KEEP_SOURCE = "keep_source_format"
 
         private val SHARE_HINTS = listOf(
             "分享到", "分享至", "发送给", "分享给", "复制链接",
@@ -113,6 +119,8 @@ class SharePanelHook : BaseHook {
     private var sharePanelDialogRef: WeakReference<Any>? = null
     @Volatile
     private var sharePanelAweme: Any? = null
+    @Volatile
+    private var stickerDialogRef: WeakReference<Any>? = null
 
     private data class CommentImageMedia(
         val imageUrls: List<String>,
@@ -206,6 +214,7 @@ class SharePanelHook : BaseHook {
         hookCommentSaveAction(classLoader)
         awemeClassLoader = classLoader
         hookSharePanelAweme(classLoader)
+        hookStickerDialog(classLoader)
     }
 
     /** 廉价的预筛选：类名/tag/描述含 share，或直接子 View 出现分享文案 */
@@ -433,16 +442,29 @@ class SharePanelHook : BaseHook {
                 referenceView = root
             )
             row.tag = STICKER_BUTTON_TAG
+            (row.layoutParams as? LinearLayout.LayoutParams)?.let {
+                it.bottomMargin = (4 * root.resources.displayMetrics.density).toInt()
+                row.layoutParams = it
+            }
+            val panel = LinearLayout(root.context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+            panel.addView(row)
+            panel.addView(createStickerSourceToggle(root.context, root))
 
             var inserted = false
             val parent = buttonRow.parent as? LinearLayout
             if (parent != null && parent.orientation == LinearLayout.VERTICAL) {
-                parent.addView(row, parent.indexOfChild(buttonRow))
+                parent.addView(panel, parent.indexOfChild(buttonRow))
                 inserted = true
             } else if (parent != null) {
                 val grand = parent.parent as? LinearLayout
                 if (grand != null && grand.orientation == LinearLayout.VERTICAL) {
-                    grand.addView(row, grand.indexOfChild(parent))
+                    grand.addView(panel, grand.indexOfChild(parent))
                     inserted = true
                 }
             }
@@ -456,7 +478,7 @@ class SharePanelHook : BaseHook {
                         Gravity.TOP
                     )
                     lp.topMargin = (72 * density).toInt()
-                    frame.addView(row, lp)
+                    frame.addView(panel, lp)
                     inserted = true
                 }
             }
@@ -571,7 +593,15 @@ class SharePanelHook : BaseHook {
         }
         setRowSaving(row)
         val appContext = context.applicationContext ?: context
-        val sourceUrl = extractFrescoSourceUrl(sticker)
+        val keepSource = isStickerKeepSource(appContext)
+        HookUtils.log("$TAG: 表情保留源格式=$keepSource")
+        val modelSource = stickerEmojiUrlFromDialog()
+        val viewSource = extractFrescoSourceUrl(sticker)
+        val sourceUrl = modelSource ?: viewSource
+        HookUtils.log(
+            "$TAG: 表情源 model=${modelSource?.take(180) ?: "-"} " +
+                "view=${viewSource?.take(180) ?: "-"}"
+        )
         if (sourceUrl == null) {
             saveStickerFrame(row, sticker, appContext)
             return
@@ -586,13 +616,42 @@ class SharePanelHook : BaseHook {
                     val isGif = contentType.contains("gif") ||
                         (bytes.size >= 6 &&
                             String(bytes, 0, 6, Charsets.ISO_8859_1).startsWith("GIF"))
+                    val animatedWebp = isAnimatedWebp(bytes)
                     var outBytes: ByteArray? = null
                     var outType = "image/jpeg"
                     var label = "JPG"
-                    if (isGif) {
+                    if (keepSource) {
+                        val sourceType = normalizeImageType(contentType, bytes)
+                        outBytes = bytes
+                        outType = sourceType
+                        label = imageTypeLabel(sourceType)
+                        HookUtils.log("$TAG: 表情保留源格式 type=$sourceType")
+                    } else if (isGif) {
                         outBytes = bytes
                         outType = "image/gif"
                         label = "GIF"
+                    } else if (animatedWebp) {
+                        val conversion = AnimatedWebpConverter.convert(bytes)
+                        val gifBytes = conversion?.gifBytes
+                        if (conversion != null && conversion.frameCount > 1 &&
+                            gifBytes != null
+                        ) {
+                            outBytes = gifBytes
+                            outType = "image/gif"
+                            label = "GIF"
+                            HookUtils.log(
+                                "$TAG: 动态表情 WebP 已转 GIF " +
+                                    "frames=${conversion.frameCount}"
+                            )
+                        } else {
+                            outBytes = bytes
+                            outType = "image/webp"
+                            label = "WebP"
+                            HookUtils.log(
+                                "$TAG: 动态表情 WebP 转 GIF 失败，保留 WebP " +
+                                    "frames=${conversion?.frameCount ?: 0}"
+                            )
+                        }
                     } else {
                         val isHeif = contentType.contains("heif") ||
                             contentType.contains("heic") ||
@@ -678,6 +737,266 @@ class SharePanelHook : BaseHook {
             if (url.startsWith("http")) url else null
         } catch (_: Throwable) {
             null
+        }
+    }
+
+    private fun hookStickerDialog(classLoader: ClassLoader) {
+        try {
+            val clazz = XposedHelpers.findClass(
+                "com.ss.android.ugc.aweme.emoji.similaremoji.EmojiDetailDialogNew",
+                classLoader
+            )
+            XposedBridge.hookAllConstructors(clazz, object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    try {
+                        val dialog = param.thisObject ?: return
+                        stickerDialogRef = WeakReference(dialog)
+                    } catch (_: Throwable) {}
+                }
+            })
+            HookUtils.log("$TAG: 表情详情窗口 Hook 已安装")
+        } catch (t: Throwable) {
+            HookUtils.log("$TAG: 表情详情窗口 Hook 跳过: ${t.message}")
+        }
+    }
+
+    private fun stickerEmojiUrlFromDialog(): String? {
+        val dialog = stickerDialogRef?.get() ?: return null
+        val showing = try {
+            XposedHelpers.callMethod(dialog, "isShowing") as? Boolean
+        } catch (_: Throwable) {
+            null
+        }
+        if (showing == false) return null
+
+        val emoji = findEmojiInStickerDialog(dialog) ?: return null
+        val animate = fieldValue(emoji, "animateUrl")
+            ?: serializedNameField(emoji, "animate_url")
+        val static = fieldValue(emoji, "staticUrl")
+            ?: serializedNameField(emoji, "static_url")
+        return urlFromUrlModel(animate) ?: urlFromUrlModel(static)
+    }
+
+    private fun findEmojiInStickerDialog(dialog: Any): Any? {
+        val params = fieldValue(dialog, "e")
+        val direct = fieldValue(params, "LIZ")
+        if (direct != null && direct.javaClass.name.endsWith(".Emoji")) return direct
+
+        for (root in listOf(dialog, params)) {
+            if (root == null) continue
+            var cls: Class<*>? = root.javaClass
+            var guard = 0
+            while (cls != null && cls != Any::class.java && guard++ < 6) {
+                for (field in cls.declaredFields) {
+                    try {
+                        if (java.lang.reflect.Modifier.isStatic(field.modifiers)) continue
+                        field.isAccessible = true
+                        val value = field.get(root) ?: continue
+                        if (value.javaClass.name.endsWith(".Emoji")) return value
+                    } catch (_: Throwable) {}
+                }
+                cls = cls.superclass
+            }
+        }
+        return null
+    }
+
+    private fun urlFromUrlModel(model: Any?): String? {
+        val list = fieldValue(model, "urlList") as? List<*>
+            ?: fieldValue(model, "url_list") as? List<*>
+            ?: return null
+        return list.filterIsInstance<String>().firstOrNull { it.startsWith("http") }
+    }
+
+    private fun serializedNameField(obj: Any, name: String): Any? {
+        var cls: Class<*>? = obj.javaClass
+        while (cls != null && cls != Any::class.java) {
+            for (field in cls.declaredFields) {
+                try {
+                    val annotation = field.annotations.firstOrNull { ann ->
+                        (ann as? java.lang.annotation.Annotation)
+                            ?.annotationType()
+                            ?.name
+                            ?.endsWith("SerializedName") == true
+                    } ?: continue
+                    val value = annotation.javaClass
+                        .getMethod("value")
+                        .invoke(annotation) as? String
+                    if (value == name) {
+                        field.isAccessible = true
+                        return field.get(obj)
+                    }
+                } catch (_: Throwable) {}
+            }
+            cls = cls.superclass
+        }
+        return null
+    }
+
+    private fun isAnimatedWebp(bytes: ByteArray): Boolean {
+        if (bytes.size < 16) return false
+        if (String(bytes, 0, 4, Charsets.ISO_8859_1) != "RIFF" ||
+            String(bytes, 8, 4, Charsets.ISO_8859_1) != "WEBP"
+        ) return false
+        return containsAscii(bytes, "ANIM") || containsAscii(bytes, "ANMF")
+    }
+
+    private fun containsAscii(bytes: ByteArray, needle: String): Boolean {
+        if (needle.isEmpty()) return true
+        val pattern = needle.toByteArray(Charsets.ISO_8859_1)
+        outer@ for (i in 0..bytes.size - pattern.size) {
+            for (j in pattern.indices) {
+                if (bytes[i + j] != pattern[j]) continue@outer
+            }
+            return true
+        }
+        return false
+    }
+
+    private fun createStickerSourceToggle(context: Context, referenceView: View): LinearLayout {
+        val density = context.resources.displayMetrics.density
+        val fallbackPrimary = themeColor(
+            context, android.R.attr.textColorPrimary, Color.parseColor("#161823")
+        )
+        val sampled = findPanelTextColor(referenceView)
+        val textPrimary = sampled ?: fallbackPrimary
+        val textSecondary = sampled?.let {
+            Color.argb(0xB3, Color.red(it), Color.green(it), Color.blue(it))
+        } ?: themeColor(context, android.R.attr.textColorSecondary, textPrimary)
+        val luminance = Color.red(textPrimary) * 0.299f +
+            Color.green(textPrimary) * 0.587f + Color.blue(textPrimary) * 0.114f
+        val accent = if (luminance > 150f) Color.parseColor("#8AB4FF")
+        else Color.parseColor("#4F7DE0")
+
+        val block = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(
+                (20 * density).toInt(), 0,
+                (20 * density).toInt(), (6 * density).toInt()
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val line = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val title = TextView(context).apply {
+            text = "保留源文件格式"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(textPrimary)
+        }
+        line.addView(
+            title,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        val switch = Switch(context).apply {
+            tag = STICKER_SOURCE_SWITCH_TAG
+            contentDescription = "保留源文件格式"
+            isChecked = isStickerKeepSource(context)
+            trackTintList = ColorStateList(
+                arrayOf(
+                    intArrayOf(android.R.attr.state_checked),
+                    intArrayOf()
+                ),
+                intArrayOf(
+                    Color.argb(110, Color.red(accent), Color.green(accent), Color.blue(accent)),
+                    Color.argb(55, Color.red(textPrimary), Color.green(textPrimary), Color.blue(textPrimary))
+                )
+            )
+            thumbTintList = ColorStateList(
+                arrayOf(
+                    intArrayOf(android.R.attr.state_checked),
+                    intArrayOf()
+                ),
+                intArrayOf(accent, textSecondary)
+            )
+            setOnCheckedChangeListener { _, checked ->
+                setStickerKeepSource(context, checked)
+                HookUtils.log("$TAG: 表情保留源格式=${if (checked) "开" else "关"}")
+            }
+        }
+        line.addView(switch)
+        block.addView(line)
+        val hint = TextView(context).apply {
+            text = "关闭：动态转 GIF，静态转 JPG"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextColor(textSecondary)
+        }
+        block.addView(
+            hint,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = (2 * density).toInt()
+            }
+        )
+        return block
+    }
+
+    private fun isStickerKeepSource(context: Context): Boolean {
+        return (context.applicationContext ?: context)
+            .getSharedPreferences(STICKER_UI_PREFS, Context.MODE_PRIVATE)
+            .getBoolean(STICKER_KEEP_SOURCE, false)
+    }
+
+    private fun setStickerKeepSource(context: Context, keep: Boolean) {
+        (context.applicationContext ?: context)
+            .getSharedPreferences(STICKER_UI_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(STICKER_KEEP_SOURCE, keep)
+            .apply()
+    }
+
+    private fun normalizeImageType(contentType: String, bytes: ByteArray): String {
+        val ct = contentType.substringBefore(';').trim().lowercase()
+        if (ct.startsWith("image/") && ct != "image/octet-stream") {
+            return when {
+                ct == "image/jpg" -> "image/jpeg"
+                ct == "image/x-png" -> "image/png"
+                ct.contains("heic") || ct.contains("heix") -> "image/heic"
+                ct.contains("heif") || ct.contains("mif1") || ct.contains("msf1") -> "image/heif"
+                else -> ct
+            }
+        }
+        if (bytes.size >= 3 &&
+            bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()
+        ) return "image/jpeg"
+        if (bytes.size >= 8 &&
+            bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
+            bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()
+        ) return "image/png"
+        if (bytes.size >= 6 &&
+            String(bytes, 0, 6, Charsets.ISO_8859_1).startsWith("GIF8")
+        ) return "image/gif"
+        if (bytes.size >= 12 &&
+            String(bytes, 0, 4, Charsets.ISO_8859_1) == "RIFF" &&
+            String(bytes, 8, 4, Charsets.ISO_8859_1) == "WEBP"
+        ) return "image/webp"
+        if (bytes.size >= 12 &&
+            String(bytes, 4, 4, Charsets.ISO_8859_1) == "ftyp"
+        ) {
+            val brand = String(bytes, 8, 4, Charsets.ISO_8859_1)
+            return if (brand == "heic" || brand == "heix" ||
+                brand == "hevc" || brand == "hevx"
+            ) "image/heic" else "image/heif"
+        }
+        return if (ct.startsWith("image/")) ct else "image/jpeg"
+    }
+
+    private fun imageTypeLabel(type: String): String {
+        return when {
+            type.contains("gif") -> "GIF"
+            type.contains("webp") -> "WebP"
+            type.contains("heif") -> "HEIF"
+            type.contains("heic") -> "HEIC"
+            type.contains("png") -> "PNG"
+            type.contains("avif") -> "AVIF"
+            type.contains("jpeg") || type.contains("jpg") -> "JPG"
+            else -> type.substringAfter('/').uppercase().ifEmpty { "图片" }
         }
     }
 
@@ -927,12 +1246,67 @@ class SharePanelHook : BaseHook {
     }
 
     private fun extractAwemeFromSharePanelDialog(dialog: Any): Any? {
-        val sharePackage = try {
-            XposedHelpers.callMethod(dialog, "getSharePackage")
+        val sharePackage = sharePackageFromDialog(dialog) ?: return null
+        return extractAwemeFromSharePackage(sharePackage)
+    }
+
+    private fun sharePackageFromDialog(dialog: Any): Any? {
+        val cl = awemeClassLoader ?: dialog.javaClass.classLoader
+        val pkgType = try {
+            XposedHelpers.findClass("com.ss.android.ugc.aweme.sharer.ui.SharePackage", cl)
         } catch (_: Throwable) {
             null
-        } ?: fieldValue(fieldValue(dialog, "sharePanelConfig"), "LIZIZ") ?: return null
-        return extractAwemeFromSharePackage(sharePackage)
+        }
+        fun isSharePackage(value: Any?): Boolean {
+            if (value == null) return false
+            return pkgType?.isInstance(value) == true || value.javaClass.name.endsWith("SharePackage")
+        }
+
+        // 优先使用 DexKit 按版本定位到的方法，再回退已知候选
+        val methodNames = LinkedHashSet<String>()
+        DexCompatLocator.sharePackageMethod()?.let { methodNames.add(it) }
+        methodNames.add("getSharePackage")
+        methodNames.add("LJLZ")
+        for (name in methodNames) {
+            val value = try {
+                XposedHelpers.callMethod(dialog, name)
+            } catch (_: Throwable) {
+                null
+            }
+            if (isSharePackage(value)) return value
+        }
+
+        // 38.7: sharePanelConfig.LIZIZ；41.7: b.LIZIZ
+        for (configName in listOf("sharePanelConfig", "b")) {
+            val config = fieldValue(dialog, configName) ?: continue
+            var cls: Class<*>? = config.javaClass
+            while (cls != null && cls != Any::class.java) {
+                for (field in cls.declaredFields) {
+                    try {
+                        if (java.lang.reflect.Modifier.isStatic(field.modifiers)) continue
+                        field.isAccessible = true
+                        val value = field.get(config)
+                        if (isSharePackage(value)) return value
+                    } catch (_: Throwable) {}
+                }
+                cls = cls.superclass
+            }
+        }
+
+        // 最后直接扫描面板对象的字段，防止字段/方法名再次变化
+        var cls: Class<*>? = dialog.javaClass
+        while (cls != null && cls != Any::class.java) {
+            for (field in cls.declaredFields) {
+                try {
+                    if (java.lang.reflect.Modifier.isStatic(field.modifiers)) continue
+                    field.isAccessible = true
+                    val value = field.get(dialog)
+                    if (isSharePackage(value)) return value
+                } catch (_: Throwable) {}
+            }
+            cls = cls.superclass
+        }
+        return null
     }
 
     private fun extractAwemeFromSharePackage(sharePackage: Any): Any? {
@@ -942,11 +1316,24 @@ class SharePanelHook : BaseHook {
                 "com.ss.android.ugc.aweme.refactor.douyin.share.impl.ShareUtilImpl",
                 cl
             )
-            val service = XposedHelpers.callStaticMethod(utilClass, "LJJJJZI")
-            val aweme = XposedHelpers.callMethod(
-                service, "extractAwemeFromSharePackage", sharePackage
-            )
-            if (aweme != null) return aweme
+            // 优先使用 DexKit 按版本定位到的入口，再回退已知候选
+            val accessors = LinkedHashSet<String>()
+            DexCompatLocator.shareUtilAccessor()?.let { accessors.add(it) }
+            accessors.add("LJLIIL")
+            accessors.add("LJJJJZI")
+            for (accessor in accessors) {
+                val service = try {
+                    XposedHelpers.callStaticMethod(utilClass, accessor)
+                } catch (_: Throwable) {
+                    null
+                } ?: continue
+                val aweme = try {
+                    XposedHelpers.callMethod(service, "extractAwemeFromSharePackage", sharePackage)
+                } catch (_: Throwable) {
+                    null
+                }
+                if (aweme != null) return aweme
+            }
         } catch (_: Throwable) {}
         try {
             val pkgClass = XposedHelpers.findClass(
@@ -981,16 +1368,20 @@ class SharePanelHook : BaseHook {
     }
 
     private fun hookCommentSaveAction(classLoader: ClassLoader) {
+        var saveActionClass: Class<*>? = null
         try {
             val clazz = XposedHelpers.findClass(
                 "com.ss.android.ugc.aweme.comment.manager.longclickaction.actions.SaveImageActionItem",
                 classLoader
             )
+            saveActionClass = clazz
             XposedBridge.hookAllConstructors(clazz, object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     try {
                         val params = param.args.firstOrNull {
                             it != null && it.javaClass.name.contains("CommentActionParams")
+                        } ?: param.args.firstOrNull {
+                            it != null && extractCommentFromParams(it) != null
                         } ?: param.args.firstOrNull() ?: return
                         lastCommentSaveParams = params
                         lastCommentSaveAt = System.currentTimeMillis()
@@ -1001,22 +1392,44 @@ class SharePanelHook : BaseHook {
         } catch (t: Throwable) {
             HookUtils.log("$TAG: 评论保存菜单 Hook 安装失败: ${t.message}")
         }
-        try {
-            val paramsCls = XposedHelpers.findClass(
-                "com.ss.android.ugc.aweme.comment.CommentActionParams", classLoader
-            )
-            XposedBridge.hookAllConstructors(paramsCls, object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
+        // 从保存 Action 的构造参数动态推导当前版本的评论参数类；
+        // 38.7 是 CommentActionParams，41.7 是 X.0cXh，均持有 LJIIIIZZ: Comment。
+        val paramClassNames = LinkedHashSet<String>()
+        paramClassNames.add("X.0cXh")
+        paramClassNames.add("com.ss.android.ugc.aweme.comment.CommentActionParams")
+        saveActionClass?.let { clazz ->
+            for (ctor in clazz.declaredConstructors) {
+                for (pt in ctor.parameterTypes) {
                     try {
-                        val params = param.thisObject ?: return
-                        lastCommentSaveParams = params
-                        lastCommentSaveAt = System.currentTimeMillis()
+                        if (pt.declaredFields.any {
+                                it.type.name == "com.ss.android.ugc.aweme.comment.model.Comment"
+                            }) {
+                            paramClassNames.add(pt.name)
+                        }
                     } catch (_: Throwable) {}
                 }
-            })
-            HookUtils.log("$TAG: 评论操作参数 Hook 已安装")
-        } catch (t: Throwable) {
-            HookUtils.log("$TAG: 评论操作参数 Hook 安装失败: ${t.message}")
+            }
+        }
+        var paramsHooked = 0
+        for (className in paramClassNames) {
+            try {
+                val paramsCls = XposedHelpers.findClass(className, classLoader)
+                XposedBridge.hookAllConstructors(paramsCls, object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        try {
+                            val params = param.thisObject ?: return
+                            lastCommentSaveParams = params
+                            lastCommentSaveAt = System.currentTimeMillis()
+                        } catch (_: Throwable) {}
+                    }
+                })
+                paramsHooked++
+            } catch (_: Throwable) {}
+        }
+        if (paramsHooked > 0) {
+            HookUtils.log("$TAG: 评论操作参数 Hook 已安装 (count=$paramsHooked)")
+        } else {
+            HookUtils.log("$TAG: 评论操作参数 Hook 未找到可用类")
         }
     }
 

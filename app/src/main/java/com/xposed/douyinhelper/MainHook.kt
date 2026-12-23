@@ -5,6 +5,7 @@ import android.content.Context
 import com.xposed.douyinhelper.hook.FeedHook
 import com.xposed.douyinhelper.hook.SharePanelHook
 import com.xposed.douyinhelper.util.ContextHelper
+import com.xposed.douyinhelper.util.DexCompatLocator
 import com.xposed.douyinhelper.util.HookUtils
 import com.xposed.douyinhelper.util.VvicDecoder
 import de.robv.android.xposed.IXposedHookLoadPackage
@@ -27,7 +28,7 @@ class MainHook : IXposedHookLoadPackage {
     companion object {
         const val LOG_TAG = "Dou+"
         const val TARGET_PACKAGE = "com.ss.android.ugc.aweme"
-        const val MODULE_VERSION = "1.6.3"
+        const val MODULE_VERSION = "1.6.4"
     }
 
     private val injectionToastShown = AtomicBoolean(false)
@@ -79,6 +80,9 @@ class MainHook : IXposedHookLoadPackage {
                     lpparam.classLoader,
                     "Dou+ v$MODULE_VERSION 已注入成功"
                 )
+            }
+            if (lpparam.processName == TARGET_PACKAGE) {
+                DexCompatLocator.startAsync(lpparam.classLoader)
             }
         } catch (t: Throwable) {
             HookUtils.log("模块加载失败: ${t.message}")

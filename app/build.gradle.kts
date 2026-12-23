@@ -11,8 +11,8 @@ android {
         applicationId = "com.xposed.douyinhelper"
         minSdk = 28
         targetSdk = 34
-        versionCode = 10
-        versionName = "1.6.3"
+        versionCode = 11
+        versionName = "1.6.4"
     }
 
     buildTypes {
@@ -54,4 +54,5 @@ dependencies {
     implementation(libs.material)
     implementation(libs.core)
     implementation("com.squareup:gifencoder:0.10.1")
+    implementation("org.luckypray:dexkit:2.3.1")
 }

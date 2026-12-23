@@ -2,20 +2,31 @@
 
 基于 LSPosed/Xposed 框架的 Android 模块，为抖音提供无水印保存和增强功能。
 
-## 当前状态（v1.6.3）
+## 当前状态（v1.6.4）
 
-适配抖音（Douyin）**38.7.0**（Android 14 / LSPosed 2.2.3 实测）。
+适配抖音（Douyin）**41.7.0**（versionCode 410701，Android 14 / LSPosed 2.2.3 实测），
+并保留 38.7.0 兼容分支。
 
 v1.4.0 延续“删繁就简”的重构：删除了依赖 `/playwm/` 的旧 URL 策略、Aweme 全 getter Hook、
 自动批量下载类 Hook，只保留可靠链路。
 
 ### 已实现
 
+- **抖音 41.7.0 适配（v1.6.4）**：
+  - `SharePanelDialog` 的 `getSharePackage()` 改为 `LJLZ()`，配置字段由
+    `sharePanelConfig` 改为 `b`（`b.LIZIZ`）；`ShareUtilImpl` 静态入口由 `LJJJJZI()`
+    改为 `LJLIIL()`
+  - 评论参数类 `CommentActionParams` 已不存在，改为 `X.0cXh`（字段 `LJIIIIZZ` 为 `Comment`）；
+    保留旧类兼容，并从 `SaveImageActionItem` 构造参数动态推导评论参数类
+  - 视频播放流改用 `@SerializedName` 读取 41.7.0 的 `play_addr_h264` / `play_addr_265` /
+    `play_addr` / `play_addr_lowbr`，优先标准 H.264/H.265，避免退回普通播放器解不了的 bvc2 档
+  - 首次启动用 DexKit 按目标 versionCode 自定位分享方法并缓存到
+    `dou_plus_dex_locator`；扫描时显示「Dou+ 首次适配」进度弹窗，完成后自动关闭
 - **作品对象捕获（v1.6.3）**：分享面板保存改为优先从当前打开的 `SharePanelDialog`
   的 `SharePackage` 取作品，修复视频/图集/实况保存串到预加载作品的问题；评论仍走
   `CommentActionParams`
 - **启动注入提示（v1.6.2 起）**：抖音主进程的 Hook 全部加载成功后显示一次 Toast，
-  内容为模块当前版本（当前「Dou+ v1.6.3 已注入成功」）；只在主进程、加载无失败时显示
+  内容为模块当前版本（当前「Dou+ v1.6.4 已注入成功」）；只在主进程、加载无失败时显示
 - **api-play ratio 升级（v1.4.1）**：当画质档位分辨率高于播放流（如只有 576p 播放流、720p 仅在 bvc2 档位）时，
   对去 watermark 的 api-play 地址把 `ratio` 改为 `720p`，服务端会返回 **720×1280 H.264 无水印**流
   （实测签名不校验 ratio；1080p 请求会被回退到 540p，所以只升 720p）
@@ -30,12 +41,16 @@ v1.4.0 延续“删繁就简”的重构：删除了依赖 `/playwm/` 的旧 URL
     分辨率不变）**、无水印；成功不额外弹 Toast/通知，只把按钮变绿
   - 评论实况图：Hook 评论长按保存菜单，捕获当前 `CommentActionParams.Comment`，按图片资源 ID
     匹配 `CommentImageStruct.liveVideo.url_list`，同时保存当前评论的 JPG 和 `_live.mp4`
-  - 评论表情：表情预览页注入「保存表情」；GIF 源直接保存 `.gif`；动态 HEIF（`ftyp msf1`）用
-    抖音 `HeifImage/HeifFrame` 逐帧解码，再由 `com.squareup:gifencoder` 编码为 GIF；
-    静态表情（HEIC/WebP 等）转 JPG q95；原图或转换失败才回退当前帧 JPG
+  - 评论表情：表情预览页注入「保存表情」；从 `EmojiDetailDialogNew` 的 `e.LIZ.animateUrl`
+    取源（失败再回退旧 Fresco URL）；GIF 源保存 `.gif`，动态 HEIF 用
+    `HeifImage/HeifFrame` 转 GIF，动态 WebP 解析 ANMF 逐帧转 GIF；静态表情（HEIC/WebP 等）
+    转 JPG q95；原图或转换失败才回退当前帧 JPG
+  - 表情预览的「保存表情」下方有「保留源文件格式」开关：默认关闭（动态转 GIF、静态转 JPG），
+    开启后按源格式保存 WebP/HEIF/HEIC；开关状态在抖音进程内持久化
 - **无水印视频**：
-  - 画质优先：读取 `_playAddr` / `_playAddrH265` / `_h264PlayAddr` 等播放流的 `width`/`height`，
-    按分辨率从高到低选（同分辨率按 URL 的 `br` 码率降序，再按编码优先级）
+  - 画质优先：读取播放流（38.7.0 的 `_playAddr` / `_h264PlayAddr` / `_playAddrH265`，
+    41.7.0 的 `@SerializedName("play_addr")` / `play_addr_h264` / `play_addr_265`），
+    按分辨率从高到低选（同分辨率按 URL 的 `br` 码率降序，再按编码优先级）；bvc2 档只作最后兜底
   - 38.7.0 实测：`_playAddr` 可达 **1080×1920 HEVC(hvc1) + AAC 音轨**，无水印；`_h264PlayAddr` 只有 576×1024
   - 兜底：`downloadAddr` 去 `watermark` 参数（实测 540p 无水印）、`bitRate` 档位（720p bvc2，普通播放器可能不支持）只在前面都失败时使用
 - **图集**：
@@ -60,14 +75,16 @@ v1.4.0 延续“删繁就简”的重构：删除了依赖 `/playwm/` 的旧 URL
     卡片分组、MaterialSwitch、Material 输入框/单选对话框；旧 PreferenceFragment 已移除
 - 保存位置：`Movies/<设置目录>`、`Pictures/<设置目录>`（Android 10+ 走 MediaStore）
 
-### 兼容性要点（抖音 38.7.0 实测）
+### 兼容性要点（抖音 41.7.0 实测，38.7.0 保留兼容）
 
+- 41.7.0 的 `Video` 字段被混淆为 `a`/`b`/`d`/`O` 等；按 38.7.0 的字段名读取会得到
+  `播放流=0` 并退回 bvc2 档，必须按 `@SerializedName("play_addr_h264")` 等注解定位
 - 播放地址已不含 `/playwm/`；`downloadAddr` 的无 watermark 参数 CDN 地址仍是带水印版本，
   必须用“api-play 去 watermark 参数”的地址或播放流，详见 [COMPATIBILITY.md](COMPATIBILITY.md)
 - `Aweme`：`getAid()` / `getVideo()` / `getAwemeType()` 可用；`images` 是 public 字段（旧版 `getImages()` 已没有）
 - 实况/图片模型 `ImageModel` 已删除，当前是 `com.ss.ugc.aweme.ImageUrlStruct`
   （含 `watermarkFreeDownloadUrlList`、`video`、`livePhotoType`）
-- `Video` 字段：`_playAddr`、`_h264PlayAddr`、`_playAddrH265`、`downloadAddr`、`_dashVideoInfo`、`bitRate`
+- 38.7.0 的 `Video` 字段：`_playAddr`、`_h264PlayAddr`、`_playAddrH265`、`downloadAddr`、`_dashVideoInfo`、`bitRate`
 
 ### 暂未实现 / 待重做
 
@@ -79,7 +96,7 @@ v1.4.0 延续“删繁就简”的重构：删除了依赖 `/playwm/` 的旧 URL
 
 - Android 9.0+（API 28）
 - LSPosed（推荐 1.8+；本项目在 2.2.3 验证）
-- 抖音正式版（`com.ss.android.ugc.aweme`），已验证 38.7.0
+- 抖音正式版（`com.ss.android.ugc.aweme`），已验证 41.7.0（versionCode 410701）
 
 ## 安装
 

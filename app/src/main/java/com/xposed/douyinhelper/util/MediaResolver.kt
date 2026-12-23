@@ -48,6 +48,17 @@ object MediaResolver {
     )
 
     /**
+     * 41.7.0 的 Video 字段被混淆成 a/b/d/O 等短名，但 Gson 的 @SerializedName
+     * 仍然保留原始 JSON 名。按序列化名查找，避免依赖混淆后的 Java 字段名。
+     */
+    private val SERIALIZED_PLAY_STREAM_FIELDS = listOf(
+        "play_addr_h264" to 0,
+        "play_addr" to 1,
+        "play_addr_265" to 2,
+        "play_addr_lowbr" to 1
+    )
+
+    /**
      * 解析一个 Aweme 对象。
      * @return 解析结果；没有任何可保存媒体时返回 null
      */
@@ -149,7 +160,10 @@ object MediaResolver {
         // downloadAddr 去 watermark 后的地址（api-play；保留到下一步生成 ratio 变体）
         val dlClean = LinkedHashSet<String>()
         if (maxShortSide >= 540) {
-            field(video, "downloadAddr")?.let {
+            val downloadModel = field(video, "downloadAddr")
+                ?: serializedNameField(video, "download_addr")
+                ?: serializedNameField(video, "new_download_addr")
+            downloadModel?.let {
                 addUrlList(dlClean, it, transform = true, requireStrippedWatermark = true)
             }
         }
@@ -257,14 +271,17 @@ object MediaResolver {
 
     private fun playStreams(video: Any): List<PlayStream> {
         val streams = ArrayList<PlayStream>()
-        for ((name, codecRank) in PLAY_STREAM_FIELDS) {
-            val model = field(video, name) ?: continue
+        val seenModels = java.util.IdentityHashMap<Any, Boolean>()
+
+        fun addModel(label: String, codecRank: Int, model: Any?) {
+            if (model == null) return
+            if (seenModels.put(model, true) != null) return
             val urls = LinkedHashSet<String>()
             addUrlList(urls, model, transform = true)
-            if (urls.isEmpty()) continue
+            if (urls.isEmpty()) return
             streams.add(
                 PlayStream(
-                    name,
+                    label,
                     intField(model, "width"),
                     intField(model, "height"),
                     codecRank,
@@ -272,6 +289,13 @@ object MediaResolver {
                     parseBrHint(urls.firstOrNull())
                 )
             )
+        }
+
+        for ((name, codecRank) in PLAY_STREAM_FIELDS) {
+            addModel(name, codecRank, field(video, name))
+        }
+        for ((serializedName, codecRank) in SERIALIZED_PLAY_STREAM_FIELDS) {
+            addModel(serializedName, codecRank, serializedNameField(video, serializedName))
         }
         return streams.sortedWith(
             compareByDescending<PlayStream> { it.shortSide }
@@ -334,7 +358,7 @@ object MediaResolver {
             }
         }
 
-        addFrom(field(video, "bitRate"))
+        addFrom(field(video, "bitRate") ?: serializedNameField(video, "bit_rate"))
         val dash = field(video, "_dashVideoInfo")
         if (dash != null) addFrom(field(dash, "videoBitrates"))
 
@@ -438,6 +462,34 @@ object MediaResolver {
             } catch (_: Throwable) {
                 return null
             }
+        }
+        return null
+    }
+
+    /**
+     * 按 Gson @SerializedName 的原始 JSON 名读取字段，兼容 R8 混淆后的字段名。
+     */
+    private fun serializedNameField(obj: Any, serializedName: String): Any? {
+        var c: Class<*>? = obj.javaClass
+        while (c != null && c != Any::class.java) {
+            for (f in c.declaredFields) {
+                try {
+                    val annotation = f.annotations.firstOrNull { ann ->
+                        (ann as? java.lang.annotation.Annotation)
+                            ?.annotationType()
+                            ?.name
+                            ?.endsWith("SerializedName") == true
+                    } ?: continue
+                    val value = annotation.javaClass
+                        .getMethod("value")
+                        .invoke(annotation) as? String
+                    if (value == serializedName) {
+                        f.isAccessible = true
+                        return f.get(obj)
+                    }
+                } catch (_: Throwable) {}
+            }
+            c = c.superclass
         }
         return null
     }
