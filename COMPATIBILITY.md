@@ -272,3 +272,13 @@ Hook 数量建议：只挂需要的入口。38.7.0 上 `Aweme` 有 1134 个 decl
     `getXOffset/getYOffset`、`isBlendWithPreviousFrame()`、`shouldDisposeToBackgroundColor()`
   逐帧合成后用 `com.squareup:gifencoder:0.10.1` 编为 GIF（白色背景；库不支持透明）。
   单帧 HEIF 仍转 JPG；GIF 编码失败/原图下载失败才回退当前帧 JPG
+
+
+## 12. 启动注入提示（v1.6.2）
+
+- `MainHook.handleLoadPackage` 在 `FeedHook`、`SharePanelHook` 全部 `init` 成功、
+  `failCount == 0` 且 `lpparam.processName == com.ss.android.ugc.aweme` 时安排一次
+  Toast「Dou+ v1.6.2 已注入成功」
+- 模块加载时 `Application` 可能尚未创建：若 `ContextHelper.getContext()` 为空，
+  额外 Hook `android.app.Application.onCreate`，在回调里用 `applicationContext` 显示
+- `AtomicBoolean` 保证主进程只显示一次；`HookUtils.showToast` 负责切回主线程

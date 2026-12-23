@@ -1,13 +1,18 @@
 package com.xposed.douyinhelper
 
+import android.app.Application
+import android.content.Context
 import com.xposed.douyinhelper.hook.FeedHook
 import com.xposed.douyinhelper.hook.SharePanelHook
 import com.xposed.douyinhelper.util.ContextHelper
 import com.xposed.douyinhelper.util.HookUtils
 import com.xposed.douyinhelper.util.VvicDecoder
 import de.robv.android.xposed.IXposedHookLoadPackage
+import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
+import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Dou+ - Xposed 模块入口
@@ -22,8 +27,10 @@ class MainHook : IXposedHookLoadPackage {
     companion object {
         const val LOG_TAG = "Dou+"
         const val TARGET_PACKAGE = "com.ss.android.ugc.aweme"
-        const val MODULE_VERSION = "1.6.1"
+        const val MODULE_VERSION = "1.6.2"
     }
+
+    private val injectionToastShown = AtomicBoolean(false)
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         if (lpparam.packageName != TARGET_PACKAGE) return
@@ -67,10 +74,47 @@ class MainHook : IXposedHookLoadPackage {
 
             HookUtils.log("Hook 模块加载完成: 成功=$successCount, 失败=$failCount")
             HookUtils.log("==============================================")
+            if (failCount == 0 && lpparam.processName == TARGET_PACKAGE) {
+                showInjectionToastWhenReady(
+                    lpparam.classLoader,
+                    "Dou+ v$MODULE_VERSION 已注入成功"
+                )
+            }
         } catch (t: Throwable) {
             HookUtils.log("模块加载失败: ${t.message}")
             HookUtils.log("堆栈: ${t.stackTraceToString().take(300)}")
         }
+    }
+
+    /**
+     * 主进程模块加载成功后提示一次。模块加载时 Application 可能还没创建，
+     * 这时挂到 Application.onCreate 上再显示。
+     */
+    private fun showInjectionToastWhenReady(classLoader: ClassLoader, message: String) {
+        try {
+            val ready = ContextHelper.getContext()
+            if (ready != null) {
+                showInjectionToastOnce(ready, message)
+                return
+            }
+            val appClass = XposedHelpers.findClass("android.app.Application", classLoader)
+            XposedBridge.hookAllMethods(appClass, "onCreate", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    try {
+                        val app = param.thisObject as? Application ?: return
+                        showInjectionToastOnce(app.applicationContext, message)
+                    } catch (_: Throwable) {}
+                }
+            })
+        } catch (t: Throwable) {
+            HookUtils.log("注入成功提示安排失败: ${t.message}")
+        }
+    }
+
+    private fun showInjectionToastOnce(context: Context, message: String) {
+        if (!injectionToastShown.compareAndSet(false, true)) return
+        HookUtils.log("注入成功提示: $message")
+        HookUtils.showToast(context, message)
     }
 
     private fun logLSPosedVersion() {
