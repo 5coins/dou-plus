@@ -282,3 +282,25 @@ Hook 数量建议：只挂需要的入口。38.7.0 上 `Aweme` 有 1134 个 decl
 - 模块加载时 `Application` 可能尚未创建：若 `ContextHelper.getContext()` 为空，
   额外 Hook `android.app.Application.onCreate`，在回调里用 `applicationContext` 显示
 - `AtomicBoolean` 保证主进程只显示一次；`HookUtils.showToast` 负责切回主线程
+
+
+## 13. 作品分享面板作品对象捕获（v1.6.2 后修复，未另发版本）
+
+- 问题：`FeedHook` 通过 `Aweme.getAid()/getVideo()/getAwemeType()` 更新
+  `MediaCache.currentAweme`，抖音预加载/推荐流会频繁调用这些 getter，导致保存按钮
+  拿到的是别的作品（例如保存视频时落到预加载作品）
+- 修复：`SharePanelHook` Hook
+  `com.ss.android.ugc.aweme.im.share.aweme.only.sharepanel.ui.SharePanelDialog`
+  构造函数，保存创建的面板（`WeakReference`）并取 `getSharePackage()`（兜底
+  `sharePanelConfig.LIZIZ`）
+- 从 `SharePackage` 取 `Aweme`：优先调用
+  `ShareUtilImpl.LJJJJZI().extractAwemeFromSharePackage(sharePackage)`，失败时回退
+  `AwemeSharePackage.q` 或扫描 `Aweme` 类型字段
+- `currentSaveAweme()` 优先使用当前显示面板的 `Aweme`；取不到才回退
+  `MediaCache.getCurrentAweme()`。按钮文案 `labelForCurrentMedia()` 和保存入口
+  `onSaveClicked()` 都改为使用它
+- 已实测：视频 `7705751318681466600`、单图 `7667380377044839153`、5 张图集
+  `7720515497347274233`（其中 3 张实况）、实况作品 `7656069328463403953`，日志均出现
+  `分享面板绑定作品 id=<对应作品>`，保存结果与该作品一致
+- 评论图片/实况仍用 `CommentActionParams.Comment` 和 `CommentImageStruct`（评论面板
+  不经过 `SharePanelDialog`）；评论表情仍走预览页源 URL

@@ -45,6 +45,7 @@ import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import java.io.ByteArrayOutputStream
+import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -105,6 +106,13 @@ class SharePanelHook : BaseHook {
         @Volatile
         private var lastCommentSaveAt: Long = 0L
     }
+
+    @Volatile
+    private var awemeClassLoader: ClassLoader? = null
+    @Volatile
+    private var sharePanelDialogRef: WeakReference<Any>? = null
+    @Volatile
+    private var sharePanelAweme: Any? = null
 
     private data class CommentImageMedia(
         val imageUrls: List<String>,
@@ -196,6 +204,8 @@ class SharePanelHook : BaseHook {
         }
 
         hookCommentSaveAction(classLoader)
+        awemeClassLoader = classLoader
+        hookSharePanelAweme(classLoader)
     }
 
     /** 廉价的预筛选：类名/tag/描述含 share，或直接子 View 出现分享文案 */
@@ -859,6 +869,114 @@ class SharePanelHook : BaseHook {
                     ?.let { return it }
             }
         }
+        return null
+    }
+
+    private fun hookSharePanelAweme(classLoader: ClassLoader) {
+        try {
+            val clazz = XposedHelpers.findClass(
+                "com.ss.android.ugc.aweme.im.share.aweme.only.sharepanel.ui.SharePanelDialog",
+                classLoader
+            )
+            XposedBridge.hookAllConstructors(clazz, object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    try {
+                        val dialog = param.thisObject ?: return
+                        sharePanelDialogRef = WeakReference<Any>(dialog)
+                        val aweme = extractAwemeFromSharePanelDialog(dialog)
+                        if (aweme != null) {
+                            sharePanelAweme = aweme
+                            val id = try {
+                                XposedHelpers.callMethod(aweme, "getAid")?.toString()
+                            } catch (_: Throwable) {
+                                null
+                            }
+                            HookUtils.log("$TAG: 分享面板绑定作品 id=${id ?: "?"}")
+                        } else {
+                            HookUtils.log("$TAG: 分享面板已创建，暂未取到作品")
+                        }
+                    } catch (t: Throwable) {
+                        HookUtils.log("$TAG: 分享面板作品捕获失败: ${t.message}")
+                    }
+                }
+            })
+            HookUtils.log("$TAG: 分享面板作品 Hook 已安装")
+        } catch (t: Throwable) {
+            HookUtils.log("$TAG: 分享面板作品 Hook 安装失败: ${t.message}")
+        }
+    }
+
+    private fun currentSaveAweme(): Any? {
+        val dialog = sharePanelDialogRef?.get()
+        if (dialog != null) {
+            val showing = try {
+                XposedHelpers.callMethod(dialog, "isShowing") as? Boolean
+            } catch (_: Throwable) {
+                null
+            }
+            if (showing == true) {
+                val fromDialog = extractAwemeFromSharePanelDialog(dialog)
+                if (fromDialog != null) {
+                    sharePanelAweme = fromDialog
+                    return fromDialog
+                }
+                if (sharePanelAweme != null) return sharePanelAweme
+            }
+        }
+        return MediaCache.getCurrentAweme()
+    }
+
+    private fun extractAwemeFromSharePanelDialog(dialog: Any): Any? {
+        val sharePackage = try {
+            XposedHelpers.callMethod(dialog, "getSharePackage")
+        } catch (_: Throwable) {
+            null
+        } ?: fieldValue(fieldValue(dialog, "sharePanelConfig"), "LIZIZ") ?: return null
+        return extractAwemeFromSharePackage(sharePackage)
+    }
+
+    private fun extractAwemeFromSharePackage(sharePackage: Any): Any? {
+        val cl = awemeClassLoader ?: sharePackage.javaClass.classLoader
+        try {
+            val utilClass = XposedHelpers.findClass(
+                "com.ss.android.ugc.aweme.refactor.douyin.share.impl.ShareUtilImpl",
+                cl
+            )
+            val service = XposedHelpers.callStaticMethod(utilClass, "LJJJJZI")
+            val aweme = XposedHelpers.callMethod(
+                service, "extractAwemeFromSharePackage", sharePackage
+            )
+            if (aweme != null) return aweme
+        } catch (_: Throwable) {}
+        try {
+            val pkgClass = XposedHelpers.findClass(
+                "com.ss.android.ugc.aweme.share.improve.pkg.AwemeSharePackage",
+                cl
+            )
+            if (pkgClass.isInstance(sharePackage)) {
+                val field = pkgClass.getDeclaredField("q")
+                field.isAccessible = true
+                val aweme = field.get(sharePackage)
+                if (aweme != null) return aweme
+            }
+        } catch (_: Throwable) {}
+        try {
+            val awemeClass = XposedHelpers.findClass(
+                "com.ss.android.ugc.aweme.feed.model.Aweme",
+                cl
+            )
+            var cls: Class<*>? = sharePackage.javaClass
+            while (cls != null && cls != Any::class.java) {
+                for (field in cls.declaredFields) {
+                    if (field.type == awemeClass) {
+                        field.isAccessible = true
+                        val aweme = field.get(sharePackage)
+                        if (aweme != null) return aweme
+                    }
+                }
+                cls = cls.superclass
+            }
+        } catch (_: Throwable) {}
         return null
     }
 
@@ -1574,7 +1692,7 @@ class SharePanelHook : BaseHook {
 
     /** 根据当前作品类型生成按钮文案；作品信息还没缓存时退回通用文案 */
     private fun labelForCurrentMedia(): SaveLabel {
-        val aweme = MediaCache.getCurrentAweme() ?: return SaveLabel("保存到相册", "无水印保存")
+        val aweme = currentSaveAweme() ?: return SaveLabel("保存到相册", "无水印保存")
         return try {
             val images = XposedHelpers.getObjectField(aweme, "images") as? List<*>
             if (!images.isNullOrEmpty()) {
@@ -1796,7 +1914,7 @@ class SharePanelHook : BaseHook {
         }
 
         try {
-            val aweme = MediaCache.getCurrentAweme()
+            val aweme = currentSaveAweme()
             if (aweme == null) {
                 if (attempt < MAX_MEDIA_RESOLVE_RETRIES) {
                     HookUtils.log(
