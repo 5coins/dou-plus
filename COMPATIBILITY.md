@@ -279,7 +279,7 @@ Hook 数量建议：只挂需要的入口。38.7.0 上 `Aweme` 有 1134 个 decl
 
 - `MainHook.handleLoadPackage` 在 `FeedHook`、`SharePanelHook` 全部 `init` 成功、
   `failCount == 0` 且 `lpparam.processName == com.ss.android.ugc.aweme` 时安排一次
-  Toast「Dou+ v<模块版本> 已注入成功」（当前 v1.6.6）
+  Toast「Dou+ v<模块版本> 已注入成功」（当前 v1.6.7）
 - 模块加载时 `Application` 可能尚未创建：若 `ContextHelper.getContext()` 为空，
   额外 Hook `android.app.Application.onCreate`，在回调里用 `applicationContext` 显示
 - `AtomicBoolean` 保证主进程只显示一次；`HookUtils.showToast` 负责切回主线程
@@ -366,4 +366,18 @@ Hook 数量建议：只挂需要的入口。38.7.0 上 `Aweme` 有 1134 个 decl
   任务数聚合，表情显示下载/转 GIF 阶段。
 - 分享面板保存按钮新增水平进度条：视频显示百分比，图集/实况显示已保存张数，
   表情显示当前阶段；不依赖系统通知权限。
-- 评论图片/实况保持原有“成功不额外通知”的行为，未接入进度通知。
+- 评论图片/实况也接入按钮和通知进度，但成功后仍不额外发送完成通知。
+
+## 17. 开屏广告清除（v1.6.7）
+
+41.7.0 开屏广告流程：`SplashAdEntryServiceImpl` 负责入口判断，`SplashService` 负责状态机，
+`SplashAdActivity` 负责展示；当前广告对象缓存在 `X.1NKs`（`SplashAd` + 10 秒时间窗），
+`SplashService.LJJI()` 返回 `X.1NMh` 管理器的非空实例。
+
+- 设置项「清除开屏广告」：设置页「广告」分组，默认开启；通过 `DouSettings` →
+  `SettingsReceiver` → `ModuleConfig.removeSplashAd` 传入抖音进程。
+- `SplashAdHook` Hook `SplashService.LJIILLIIL(Activity, boolean, boolean)`，开关开启时
+  在展示入口跳过；同时 Hook `SplashAdActivity.onCreate` 作为兜底，直接 `finish()`。
+- 只跳过客户端展示，不主动取消/伪造广告请求；关闭开关后恢复原有开屏流程。
+- 直接启动 `SplashAdActivity` 且没有广告数据时，会因 `splashAdManager == null` 自行结束；
+  该 hook 的直接拦截路径已用该场景验证，真实广告下发场景尚未遇到。

@@ -1703,9 +1703,40 @@ class SharePanelHook : BaseHook {
         }
         val videoUrls = currentEntry?.videoUrls.orEmpty()
         val stamp = System.currentTimeMillis()
+        val config = ModuleSettings.get(appContext)
+        val saveDir = ModuleSettings.sanitizeDirectory(config.saveDirectory)
+        val totalUnits = if (videoUrls.isNotEmpty()) 2 else 1
+        val progress = SaveProgress(
+            appContext,
+            if (videoUrls.isEmpty()) "正在保存评论图片" else "正在保存评论实况",
+            totalUnits,
+            config.showNotification
+        )
+        progress.start("正在下载评论图片…")
+        setRowIndeterminate(view, "正在下载评论图片…")
+        val lastUiPercent = AtomicInteger(-1)
+        val updateRowProgress = { base: Int, downloadedBytes: Long, totalBytes: Long, text: String ->
+            if (totalBytes > 0) {
+                val percent = (
+                    (base + (downloadedBytes.toDouble() / totalBytes).coerceIn(0.0, 1.0)) /
+                        totalUnits.coerceAtLeast(1) * 100.0
+                    ).toInt().coerceIn(0, 100)
+                if (lastUiPercent.getAndSet(percent) != percent) {
+                    setRowPercent(view, percent, text)
+                }
+            } else if (lastUiPercent.getAndSet(-2) != -2) {
+                setRowIndeterminate(view, text)
+            }
+        }
         Thread {
             try {
-                val downloaded = MediaDownloader.downloadBytesSync(imageUrl)
+                val downloaded = MediaDownloader.downloadBytesSync(
+                    imageUrl,
+                    { downloadedBytes, totalBytes ->
+                        progress.updateBytes(downloadedBytes, totalBytes)
+                        updateRowProgress(0, downloadedBytes, totalBytes, "正在下载评论图片…")
+                    }
+                )
                 if (downloaded != null) {
                     val bytes = downloaded.bytes
                     val contentType = downloaded.contentType.ifEmpty { "image/jpeg" }
@@ -1714,12 +1745,11 @@ class SharePanelHook : BaseHook {
                     val jpegBytes = if (isJpeg) bytes else convertImageToJpeg(bytes)
                     if (jpegBytes == null) {
                         HookUtils.log("$TAG: 评论图片转 JPG 失败 sourceType=$contentType")
+                        progress.finish()
                         saving.set(false)
                         setRowError(view, "转 JPG 失败")
                         return@Thread
                     }
-                    val config = ModuleSettings.get(appContext)
-                    val saveDir = ModuleSettings.sanitizeDirectory(config.saveDirectory)
                     val name = "douplus_comment_$stamp"
                     val uri = MediaDownloader.saveImageBytes(
                         appContext, jpegBytes, name, "image/jpeg", saveDir
@@ -1731,6 +1761,8 @@ class SharePanelHook : BaseHook {
                         )
                         if (videoUrls.isNotEmpty()) {
                             HookUtils.log("$TAG: 评论实况视频开始下载 candidates=${videoUrls.size}")
+                            progress.updateCompleted(1, "1/$totalUnits")
+                            setRowIndeterminate(view, "正在下载评论实况…")
                             MediaDownloader.downloadFirst(
                                 appContext,
                                 videoUrls,
@@ -1738,17 +1770,26 @@ class SharePanelHook : BaseHook {
                                 MediaKind.VIDEO,
                                 onComplete = {
                                     HookUtils.log("$TAG: 评论实况视频已保存")
+                                    progress.finish()
                                     saving.set(false)
                                     setRowSuccess(view)
                                 },
                                 onError = { e ->
                                     HookUtils.log("$TAG: 评论实况视频保存失败: ${e.message}")
+                                    progress.finish()
                                     saving.set(false)
                                     setRowError(view, "视频保存失败")
                                 },
-                                saveDir = saveDir
+                                saveDir = saveDir,
+                                onProgress = { downloadedBytes, totalBytes ->
+                                    progress.updateBytes(downloadedBytes, totalBytes)
+                                    updateRowProgress(
+                                        1, downloadedBytes, totalBytes, "正在下载评论实况…"
+                                    )
+                                }
                             )
                         } else {
+                            progress.finish()
                             saving.set(false)
                             setRowSuccess(view)
                         }
@@ -1756,8 +1797,10 @@ class SharePanelHook : BaseHook {
                     }
                 }
                 HookUtils.log("$TAG: 评论原图下载/保存失败，回退原生保存")
+                progress.finish()
             } catch (t: Throwable) {
                 HookUtils.log("$TAG: 保存评论原图异常: ${t.message}")
+                progress.finish()
             }
             Handler(Looper.getMainLooper()).post {
                 fallbackNativeCommentSave(view, nativeRow)

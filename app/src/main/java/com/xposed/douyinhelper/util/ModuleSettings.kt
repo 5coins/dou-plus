@@ -25,7 +25,8 @@ data class ModuleConfig(
     val showToast: Boolean = true,
     val showNotification: Boolean = true,
     val saveLivePhotoVideo: Boolean = true,
-    val filterAds: Boolean = true
+    val filterAds: Boolean = true,
+    val removeSplashAd: Boolean = true
 ) {
     /** 画质档位对应的短边上限（长边视频按短边判断 540/720/1080） */
     val maxShortSide: Int
@@ -100,7 +101,8 @@ object ModuleSettings {
                 showToast = extras.getBoolean("show_toast", true),
                 showNotification = extras.getBoolean("show_notification", true),
                 saveLivePhotoVideo = extras.getBoolean("save_live_photo_video", true),
-                filterAds = extras.getBoolean("filter_ads", true)
+                filterAds = extras.getBoolean("filter_ads", true),
+                removeSplashAd = extras.getBoolean("remove_splash_ad", true)
             )
         } catch (t: Throwable) {
             if (!failureLogged) {

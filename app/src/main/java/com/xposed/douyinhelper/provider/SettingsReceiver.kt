@@ -28,6 +28,7 @@ class SettingsReceiver : BroadcastReceiver() {
             putBoolean("show_notification", DouSettings.isShowNotification())
             putBoolean("save_live_photo_video", DouSettings.isAutoSaveLivePhoto())
             putBoolean("filter_ads", DouSettings.isFilterAds())
+            putBoolean("remove_splash_ad", DouSettings.isRemoveSplashAd())
         }
         setResultCode(Activity.RESULT_OK)
         setResultExtras(extras)

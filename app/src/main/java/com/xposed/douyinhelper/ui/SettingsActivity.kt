@@ -66,6 +66,12 @@ class SettingsActivity : AppCompatActivity() {
             { DouSettings.isFilterAds() },
             { DouSettings.setFilterAds(it) }
         )
+        bindSwitch(
+            R.id.row_remove_splash_ad,
+            R.id.sw_remove_splash_ad,
+            { DouSettings.isRemoveSplashAd() },
+            { DouSettings.setRemoveSplashAd(it) }
+        )
 
         findViewById<View>(R.id.row_save_directory).setOnClickListener { showDirectoryDialog() }
         findViewById<View>(R.id.row_quality).setOnClickListener { showQualityDialog() }

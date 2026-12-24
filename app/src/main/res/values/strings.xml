@@ -39,6 +39,8 @@
     <!-- 广告过滤 -->
     <string name="pref_filter_ads_title">过滤信息流广告</string>
     <string name="pref_filter_ads_summary">过滤视频广告与直播电商卡片广告</string>
+    <string name="pref_remove_splash_ad_title">清除开屏广告</string>
+    <string name="pref_remove_splash_ad_summary">跳过抖音开屏广告展示</string>
 
     <!-- 界面 -->
     <string name="pref_show_toast_title">显示提示</string>

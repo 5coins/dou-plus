@@ -11,8 +11,8 @@ android {
         applicationId = "com.xposed.douyinhelper"
         minSdk = 28
         targetSdk = 34
-        versionCode = 13
-        versionName = "1.6.6"
+        versionCode = 14
+        versionName = "1.6.7"
     }
 
     buildTypes {

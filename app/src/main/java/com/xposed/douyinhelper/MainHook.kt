@@ -6,6 +6,7 @@ import com.xposed.douyinhelper.hook.AdFilterHook
 import com.xposed.douyinhelper.hook.BaseHook
 import com.xposed.douyinhelper.hook.FeedHook
 import com.xposed.douyinhelper.hook.SharePanelHook
+import com.xposed.douyinhelper.hook.SplashAdHook
 import com.xposed.douyinhelper.util.ContextHelper
 import com.xposed.douyinhelper.util.DexCompatLocator
 import com.xposed.douyinhelper.util.HookUtils
@@ -30,7 +31,7 @@ class MainHook : IXposedHookLoadPackage {
     companion object {
         const val LOG_TAG = "Dou+"
         const val TARGET_PACKAGE = "com.ss.android.ugc.aweme"
-        const val MODULE_VERSION = "1.6.6"
+        const val MODULE_VERSION = "1.6.7"
     }
 
     private val injectionToastShown = AtomicBoolean(false)
@@ -63,6 +64,7 @@ class MainHook : IXposedHookLoadPackage {
             )
             if (lpparam.processName == TARGET_PACKAGE) {
                 hooks.add(AdFilterHook())
+                hooks.add(SplashAdHook())
             }
             hooks.add(SharePanelHook())
 

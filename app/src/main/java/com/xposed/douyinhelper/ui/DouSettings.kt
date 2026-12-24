@@ -23,6 +23,7 @@ object DouSettings {
     private const val KEY_SHOW_TOAST = "show_toast"
     private const val KEY_SHOW_NOTIFICATION = "show_notification"
     private const val KEY_FILTER_ADS = "filter_ads"
+    private const val KEY_REMOVE_SPLASH_AD = "remove_splash_ad"
 
     // ==================== 默认值 ====================
     private const val DEFAULT_AUTO_SAVE_VIDEO = true
@@ -34,6 +35,7 @@ object DouSettings {
     private const val DEFAULT_SHOW_TOAST = true
     private const val DEFAULT_SHOW_NOTIFICATION = true
     private const val DEFAULT_FILTER_ADS = true
+    private const val DEFAULT_REMOVE_SPLASH_AD = true
 
     @Volatile
     private var prefs: SharedPreferences? = null
@@ -149,6 +151,16 @@ object DouSettings {
 
     fun setFilterAds(enabled: Boolean) {
         getPrefs().edit().putBoolean(KEY_FILTER_ADS, enabled).apply()
+    }
+
+    // ==================== 清除开屏广告 ====================
+
+    fun isRemoveSplashAd(): Boolean {
+        return getPrefs().getBoolean(KEY_REMOVE_SPLASH_AD, DEFAULT_REMOVE_SPLASH_AD)
+    }
+
+    fun setRemoveSplashAd(enabled: Boolean) {
+        getPrefs().edit().putBoolean(KEY_REMOVE_SPLASH_AD, enabled).apply()
     }
 
     // ==================== 批量操作 ====================
