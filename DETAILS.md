@@ -2,6 +2,9 @@
 
 本文件保留完整的功能、实现、构建和兼容性细节；项目概览请看 [README.md](README.md)。
 
+> 本仓库基于 [ldykxmm/dou-plus](https://github.com/ldykxmm/dou-plus) 修改；
+> 信息流广告过滤为本仓库新增功能，原仓库没有。
+
 ## 当前状态（v1.6.5）
 
 适配抖音（Douyin）**41.7.0**（versionCode 410701，Android 14 / LSPosed 2.2.3 实测），
