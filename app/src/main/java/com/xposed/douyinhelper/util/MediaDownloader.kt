@@ -14,6 +14,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -47,7 +48,8 @@ object MediaDownloader {
         kind: MediaKind,
         onComplete: ((Uri?) -> Unit)? = null,
         onError: ((Throwable) -> Unit)? = null,
-        saveDir: String = SAVE_DIR_NAME
+        saveDir: String = SAVE_DIR_NAME,
+        onProgress: ((Long, Long) -> Unit)? = null
     ) {
         if (urls.isEmpty()) {
             onError?.invoke(IOException("没有可用的下载地址"))
@@ -81,7 +83,9 @@ object MediaDownloader {
                         finalName,
                         contentType,
                         kind,
-                        saveDir
+                        saveDir,
+                        totalSize.toLong(),
+                        onProgress
                     )
                     connection.disconnect()
 
@@ -118,7 +122,10 @@ object MediaDownloader {
      * 同步下载整个文件到内存（用于 vvic 原图，一般几百 KB～几 MB）。
      * 调用方应工作在线程里。
      */
-    fun downloadBytesSync(url: String): Downloaded? {
+    fun downloadBytesSync(
+        url: String,
+        onProgress: ((Long, Long) -> Unit)? = null
+    ): Downloaded? {
         return try {
             val connection = createConnection(url) ?: return null
             try {
@@ -132,7 +139,10 @@ object MediaDownloader {
                     HookUtils.log("$TAG: 文件过大: $length")
                     return null
                 }
-                Downloaded(connection.inputStream.readBytes(), contentType)
+                Downloaded(
+                    readBytesWithProgress(connection.inputStream, length.toLong(), onProgress),
+                    contentType
+                )
             } finally {
                 try { connection.disconnect() } catch (_: Throwable) {}
             }
@@ -307,7 +317,9 @@ object MediaDownloader {
         fileName: String,
         contentType: String,
         kind: MediaKind,
-        saveDir: String
+        saveDir: String,
+        totalSize: Long = -1L,
+        onProgress: ((Long, Long) -> Unit)? = null
     ): Uri? {
         val isVideo = kind == MediaKind.VIDEO
         val isImage = kind == MediaKind.IMAGE
@@ -325,7 +337,10 @@ object MediaDownloader {
         }
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            return saveLegacy(context, inputStream, fileName, mimeType, isVideo, isImage, saveDir)
+            return saveLegacy(
+                context, inputStream, fileName, mimeType, isVideo, isImage, saveDir,
+                totalSize, onProgress
+            )
         }
 
         val collection = when {
@@ -351,7 +366,7 @@ object MediaDownloader {
 
         return try {
             resolver.openOutputStream(uri)?.use { outputStream ->
-                inputStream.copyTo(outputStream, BUFFER_SIZE)
+                copyWithProgress(inputStream, outputStream, totalSize, onProgress)
             } ?: throw IOException("openOutputStream returned null")
 
             values.clear()
@@ -372,7 +387,9 @@ object MediaDownloader {
         mimeType: String,
         isVideo: Boolean,
         isImage: Boolean,
-        saveDir: String
+        saveDir: String,
+        totalSize: Long,
+        onProgress: ((Long, Long) -> Unit)?
     ): Uri? {
         val dir = when {
             isVideo -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
@@ -386,12 +403,53 @@ object MediaDownloader {
         }
         val file = File(targetDir, fileName)
         return try {
-            FileOutputStream(file).use { inputStream.copyTo(it, BUFFER_SIZE) }
+            FileOutputStream(file).use {
+                copyWithProgress(inputStream, it, totalSize, onProgress)
+            }
             MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), arrayOf(mimeType), null)
             Uri.fromFile(file)
         } catch (t: Throwable) {
             HookUtils.log("$TAG: 写入文件失败: ${t.message}")
             null
         }
+    }
+
+    private fun copyWithProgress(
+        input: InputStream,
+        output: OutputStream,
+        totalSize: Long,
+        onProgress: ((Long, Long) -> Unit)?
+    ) {
+        val buffer = ByteArray(BUFFER_SIZE)
+        var copied = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            output.write(buffer, 0, read)
+            copied += read
+            try {
+                onProgress?.invoke(copied, totalSize)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun readBytesWithProgress(
+        input: InputStream,
+        totalSize: Long,
+        onProgress: ((Long, Long) -> Unit)?
+    ): ByteArray {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(BUFFER_SIZE)
+        var copied = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            output.write(buffer, 0, read)
+            copied += read
+            try {
+                onProgress?.invoke(copied, totalSize)
+            } catch (_: Throwable) {}
+        }
+        return output.toByteArray()
     }
 }

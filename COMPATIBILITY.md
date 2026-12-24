@@ -279,7 +279,7 @@ Hook 数量建议：只挂需要的入口。38.7.0 上 `Aweme` 有 1134 个 decl
 
 - `MainHook.handleLoadPackage` 在 `FeedHook`、`SharePanelHook` 全部 `init` 成功、
   `failCount == 0` 且 `lpparam.processName == com.ss.android.ugc.aweme` 时安排一次
-  Toast「Dou+ v<模块版本> 已注入成功」（当前 v1.6.5）
+  Toast「Dou+ v<模块版本> 已注入成功」（当前 v1.6.6）
 - 模块加载时 `Application` 可能尚未创建：若 `ContextHelper.getContext()` 为空，
   额外 Hook `android.app.Application.onCreate`，在回调里用 `applicationContext` 显示
 - `AtomicBoolean` 保证主进程只显示一次；`HookUtils.showToast` 负责切回主线程
@@ -355,3 +355,15 @@ Hook 数量建议：只挂需要的入口。38.7.0 上 `Aweme` 有 1134 个 decl
   由 `AdFilterHook` 读取。关闭后恢复原始信息流。
 - 仅做客户端展示过滤，广告请求仍由服务端下发；不修改服务端计数。
 - `awemeType=145` 目前按广告卡片类型整体过滤，若误伤正常卡片可在设置里关闭开关。
+
+## 16. 保存进度（v1.6.6）
+
+- `MediaDownloader.downloadFirst` / `downloadBytesSync` 增加字节进度回调；
+  `Content-Length` 未知时显示不定进度，写入 MediaStore 时按读取字节回调。
+- `NotificationHelper` 的进度通知使用同一个通知 ID 更新，完成后先取消进度通知，
+  再发送原来的完成/失败通知。
+- `SharePanelHook.SaveProgress` 管理一次保存的进度通知：视频按字节，图集/实况按完成
+  任务数聚合，表情显示下载/转 GIF 阶段。
+- 分享面板保存按钮新增水平进度条：视频显示百分比，图集/实况显示已保存张数，
+  表情显示当前阶段；不依赖系统通知权限。
+- 评论图片/实况保持原有“成功不额外通知”的行为，未接入进度通知。

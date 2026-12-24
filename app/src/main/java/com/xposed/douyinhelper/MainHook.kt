@@ -30,7 +30,7 @@ class MainHook : IXposedHookLoadPackage {
     companion object {
         const val LOG_TAG = "Dou+"
         const val TARGET_PACKAGE = "com.ss.android.ugc.aweme"
-        const val MODULE_VERSION = "1.6.5"
+        const val MODULE_VERSION = "1.6.6"
     }
 
     private val injectionToastShown = AtomicBoolean(false)

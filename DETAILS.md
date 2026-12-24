@@ -4,7 +4,7 @@
 
 > 基于 [ldykxmm/dou-plus](https://github.com/ldykxmm/dou-plus) 修改，新增信息流广告过滤功能。
 
-## 当前状态（v1.6.5）
+## 当前状态（v1.6.6）
 
 适配抖音（Douyin）**41.7.0**（versionCode 410701，Android 14 / LSPosed 2.2.3 实测）。
 
@@ -13,6 +13,10 @@ v1.4.0 延续“删繁就简”的重构：删除了依赖 `/playwm/` 的旧 URL
 
 ### 已实现
 
+- **保存进度（v1.6.6）**：分享面板保存按钮内显示进度——视频按下载字节显示百分比和细进度条，
+  图集/实况按已完成张数，表情显示「正在下载表情…」/「正在转换 GIF…」；系统通知栏同步显示
+  进度通知，完成后自动撤掉并发送完成/失败通知。`MediaDownloader` 增加字节进度回调，
+  `SharePanelHook.SaveProgress` 聚合单文件/多文件进度，按钮进度和通知互不依赖
 - **信息流广告过滤（v1.6.5）**：Hook `FeedItemList` 的 `getItems` / `getItemsP` /
   `getItemsNotNull`，移除 `Aweme.isAd=true`、带 `awemeRawAd`（含
   `AwemeRawAdExtensions`）以及 `awemeType=145` 的直播电商卡片；设置页提供
@@ -31,7 +35,7 @@ v1.4.0 延续“删繁就简”的重构：删除了依赖 `/playwm/` 的旧 URL
   的 `SharePackage` 取作品，修复视频/图集/实况保存串到预加载作品的问题；评论仍走
   `CommentActionParams`
 - **启动注入提示（v1.6.2 起）**：抖音主进程的 Hook 全部加载成功后显示一次 Toast，
-  内容为模块当前版本（当前「Dou+ v1.6.5 已注入成功」）；只在主进程、加载无失败时显示
+  内容为模块当前版本（当前「Dou+ v1.6.6 已注入成功」）；只在主进程、加载无失败时显示
 - **api-play ratio 升级（v1.4.1）**：当画质档位分辨率高于播放流（如只有 576p 播放流、720p 仅在 bvc2 档位）时，
   对去 watermark 的 api-play 地址把 `ratio` 改为 `720p`，服务端会返回 **720×1280 H.264 无水印**流
   （实测签名不校验 ratio；1080p 请求会被回退到 540p，所以只升 720p）
@@ -95,7 +99,6 @@ v1.4.0 延续“删繁就简”的重构：删除了依赖 `/playwm/` 的旧 URL
 ### 暂未实现 / 待重做
 
 - 下载弹窗 Hook、分享 Intent 拦截、自动保存（旧实现已移除，待按新模型重写）
-- 通知目前只在保存完成/失败时发，没有进度通知
 - 1080p bvc2 档位且播放流只有 720p 时暂未升级（ratio=1080p 回退风险）
 
 ## 系统要求

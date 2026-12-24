@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 通知工具
@@ -25,7 +26,7 @@ object NotificationHelper {
     private const val CHANNEL_DESC = "Dou+ 下载进度和完成通知"
 
     /** 通知 ID 计数器 */
-    private var notificationId = 1000
+    private val notificationId = AtomicInteger(1000)
 
     /**
      * 创建通知渠道
@@ -58,22 +59,20 @@ object NotificationHelper {
      * @param totalSize 总大小 (bytes)
      * @return 通知 ID，用于后续更新
      */
-    fun showProgress(context: Context, fileName: String, progress: Int, totalSize: Long = 0): Int {
+    fun showProgress(
+        context: Context,
+        title: String,
+        text: String,
+        progress: Int,
+        totalSize: Long = 0,
+        indeterminate: Boolean = false
+    ): Int {
         createNotificationChannel(context)
 
-        val id = notificationId++
-
-        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("正在下载")
-            .setContentText(fileName)
-            .setProgress(100, progress, false)
-            .setOngoing(true)  // 不可滑动删除
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-
-        if (totalSize > 0) {
-            builder.setSubText("${formatSize(totalSize)} - $progress%")
-        }
+        val id = notificationId.incrementAndGet()
+        val builder = progressBuilder(
+            context, title, text, progress, totalSize, indeterminate
+        )
 
         try {
             NotificationManagerCompat.from(context).notify(id, builder.build())
@@ -92,18 +91,47 @@ object NotificationHelper {
      * @param fileName 文件名
      * @param progress 进度 (0-100)
      */
-    fun updateProgress(context: Context, notificationId: Int, fileName: String, progress: Int) {
-        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("正在下载")
-            .setContentText(fileName)
-            .setProgress(100, progress, false)
-            .setOngoing(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+    fun updateProgress(
+        context: Context,
+        notificationId: Int,
+        title: String,
+        text: String,
+        progress: Int,
+        totalSize: Long = 0,
+        indeterminate: Boolean = false
+    ) {
+        val builder = progressBuilder(
+            context, title, text, progress, totalSize, indeterminate
+        )
 
         try {
             NotificationManagerCompat.from(context).notify(notificationId, builder.build())
         } catch (_: Throwable) { }
+    }
+
+    private fun progressBuilder(
+        context: Context,
+        title: String,
+        text: String,
+        progress: Int,
+        totalSize: Long,
+        indeterminate: Boolean
+    ): NotificationCompat.Builder {
+        val p = progress.coerceIn(0, 100)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setProgress(100, p, indeterminate)
+            .setOngoing(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+
+        if (totalSize > 0 && !indeterminate) {
+            builder.setSubText("${formatSize(totalSize)} · $p%")
+        }
+        return builder
     }
 
     /**
@@ -116,7 +144,7 @@ object NotificationHelper {
     fun showComplete(context: Context, fileName: String, filePath: String? = null) {
         createNotificationChannel(context)
 
-        val id = notificationId++
+        val id = notificationId.incrementAndGet()
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
@@ -146,7 +174,7 @@ object NotificationHelper {
     fun showError(context: Context, fileName: String, error: String) {
         createNotificationChannel(context)
 
-        val id = notificationId++
+        val id = notificationId.incrementAndGet()
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_error)

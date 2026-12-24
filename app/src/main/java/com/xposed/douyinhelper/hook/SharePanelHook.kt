@@ -606,17 +606,28 @@ class SharePanelHook : BaseHook {
             saveStickerFrame(row, sticker, appContext)
             return
         }
+        val progress = SaveProgress(
+            appContext, "正在保存表情", 1,
+            ModuleSettings.get(appContext).showNotification
+        )
+        progress.start("正在下载表情…")
+        setRowIndeterminate(row, "正在下载表情…")
         val gifUrl = forceStickerGifUrl(sourceUrl)
         Thread {
             try {
-                val downloaded = MediaDownloader.downloadBytesSync(gifUrl)
+                val downloaded = MediaDownloader.downloadBytesSync(
+                    gifUrl,
+                    { downloadedBytes, totalBytes ->
+                        progress.updateBytes(downloadedBytes, totalBytes)
+                    }
+                )
                 if (downloaded != null) {
                     val bytes = downloaded.bytes
                     val contentType = downloaded.contentType.ifEmpty { "application/octet-stream" }
                     val isGif = contentType.contains("gif") ||
                         (bytes.size >= 6 &&
                             String(bytes, 0, 6, Charsets.ISO_8859_1).startsWith("GIF"))
-                    val animatedWebp = isAnimatedWebp(bytes)
+                        val animatedWebp = isAnimatedWebp(bytes)
                     var outBytes: ByteArray? = null
                     var outType = "image/jpeg"
                     var label = "JPG"
@@ -631,6 +642,8 @@ class SharePanelHook : BaseHook {
                         outType = "image/gif"
                         label = "GIF"
                     } else if (animatedWebp) {
+                        progress.setIndeterminate("正在转换 GIF…")
+                        setRowIndeterminate(row, "正在转换 GIF…")
                         val conversion = AnimatedWebpConverter.convert(bytes)
                         val gifBytes = conversion?.gifBytes
                         if (conversion != null && conversion.frameCount > 1 &&
@@ -661,6 +674,8 @@ class SharePanelHook : BaseHook {
                             String(bytes, 4, 4, Charsets.ISO_8859_1) == "ftyp" &&
                             String(bytes, 8, 4, Charsets.ISO_8859_1) == "msf1"
                         if (isHeif) {
+                            progress.setIndeterminate("正在转换 GIF…")
+                            setRowIndeterminate(row, "正在转换 GIF…")
                             val conversion = AnimatedHeifConverter.convert(bytes)
                             if (conversion != null && conversion.frameCount > 1) {
                                 val gifBytes = conversion.gifBytes
@@ -680,6 +695,7 @@ class SharePanelHook : BaseHook {
                                 }
                             } else if (msf1) {
                                 HookUtils.log("$TAG: 动态表情 HEIF(msf1) 解码失败")
+                                progress.finish()
                                 saving.set(false)
                                 setRowError(row, "动态表情转 GIF 失败")
                                 return@Thread
@@ -711,6 +727,7 @@ class SharePanelHook : BaseHook {
                                     "sourceType=$contentType"
                             )
                             toast(appContext, "表情已保存为 $label ✓")
+                            progress.finish()
                             notifyComplete(appContext, "表情已保存")
                             saving.set(false)
                             setRowSuccess(row)
@@ -719,8 +736,10 @@ class SharePanelHook : BaseHook {
                     }
                 }
                 HookUtils.log("$TAG: 表情原图下载/保存失败，回退截帧")
+                progress.finish()
             } catch (t: Throwable) {
                 HookUtils.log("$TAG: 保存表情原图异常: ${t.message}")
+                progress.finish()
             }
             Handler(Looper.getMainLooper()).post {
                 saveStickerFrame(row, sticker, appContext)
@@ -2007,6 +2026,23 @@ class SharePanelHook : BaseHook {
             maxLines = 1
             includeFontPadding = false
         }
+        val progressBar = ProgressBar(
+            context, null, android.R.attr.progressBarStyleHorizontal
+        ).apply {
+            isIndeterminate = false
+            max = 100
+            progressTintList = ColorStateList.valueOf(textPrimary)
+            progressBackgroundTintList = ColorStateList.valueOf(
+                Color.argb(
+                    38,
+                    Color.red(textPrimary),
+                    Color.green(textPrimary),
+                    Color.blue(textPrimary)
+                )
+            )
+            visibility = View.GONE
+            contentDescription = null
+        }
         val textBox = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -2015,6 +2051,13 @@ class SharePanelHook : BaseHook {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = (2 * density).toInt() })
+            addView(progressBar, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (3 * density).toInt()
+            ).apply {
+                topMargin = (4 * density).toInt()
+                bottomMargin = (2 * density).toInt()
+            })
         }
 
         row.addView(iconBox)
@@ -2023,7 +2066,7 @@ class SharePanelHook : BaseHook {
         row.setTag(
             R.id.dou_plus_row_holder,
             SaveRowHolder(
-                row, title, subtitle, icon, progress,
+                row, title, subtitle, icon, progress, progressBar,
                 iconDrawable, contentBg, ripple,
                 textPrimary, textSecondary, containerColor, rippleColor,
                 successColor, successSubtitleColor, successContainerColor, successRippleColor,
@@ -2162,6 +2205,7 @@ class SharePanelHook : BaseHook {
             row.contentDescription = "${holder.idleTitle}，${holder.idleSubtitle}"
             holder.icon.visibility = View.VISIBLE
             holder.progress.visibility = View.GONE
+            holder.progressBar.visibility = View.GONE
             row.isEnabled = true
             row.isClickable = true
             row.alpha = 1f
@@ -2176,6 +2220,7 @@ class SharePanelHook : BaseHook {
             applyNeutralColors(holder)
             holder.icon.visibility = View.GONE
             holder.progress.visibility = View.VISIBLE
+            holder.progressBar.visibility = View.GONE
             holder.title.text = "正在保存…"
             holder.subtitle.text = "请稍候"
             row.contentDescription = "正在保存，请稍候"
@@ -2191,7 +2236,40 @@ class SharePanelHook : BaseHook {
             if (!saving.get()) return@post
             holder.title.text = "正在保存 $done/$total…"
             holder.subtitle.text = "请稍候"
+            holder.progress.visibility = View.GONE
+            holder.progressBar.visibility = View.VISIBLE
+            holder.progressBar.progress = if (total > 0) {
+                (done * 100 / total).coerceIn(0, 100)
+            } else {
+                0
+            }
             row.contentDescription = "正在保存 $done/$total，请稍候"
+        }
+    }
+
+    private fun setRowPercent(row: View, percent: Int, subtitle: String = "请稍候") {
+        val holder = row.getTag(R.id.dou_plus_row_holder) as? SaveRowHolder ?: return
+        row.post {
+            if (!saving.get()) return@post
+            val p = percent.coerceIn(0, 100)
+            holder.title.text = "正在保存 $p%…"
+            holder.subtitle.text = subtitle
+            holder.progress.visibility = View.GONE
+            holder.progressBar.visibility = View.VISIBLE
+            holder.progressBar.progress = p
+            row.contentDescription = "正在保存 $p%，$subtitle"
+        }
+    }
+
+    private fun setRowIndeterminate(row: View, subtitle: String = "请稍候") {
+        val holder = row.getTag(R.id.dou_plus_row_holder) as? SaveRowHolder ?: return
+        row.post {
+            if (!saving.get()) return@post
+            holder.title.text = "正在保存…"
+            holder.subtitle.text = subtitle
+            holder.progress.visibility = View.VISIBLE
+            holder.progressBar.visibility = View.GONE
+            row.contentDescription = "正在保存，$subtitle"
         }
     }
 
@@ -2203,6 +2281,7 @@ class SharePanelHook : BaseHook {
             applySuccessColors(holder)
             holder.icon.visibility = View.VISIBLE
             holder.progress.visibility = View.GONE
+            holder.progressBar.visibility = View.GONE
             holder.title.text = "已保存 ✓"
             holder.subtitle.text = "已保存到相册"
             row.contentDescription = "已保存到相册"
@@ -2220,6 +2299,7 @@ class SharePanelHook : BaseHook {
             applyNeutralColors(holder)
             holder.icon.visibility = View.VISIBLE
             holder.progress.visibility = View.GONE
+            holder.progressBar.visibility = View.GONE
             holder.title.text = message
             holder.subtitle.text = "请重试"
             row.contentDescription = message
@@ -2240,6 +2320,7 @@ class SharePanelHook : BaseHook {
         val subtitle: TextView,
         val icon: ImageView,
         val progress: ProgressBar,
+        val progressBar: ProgressBar,
         val iconDrawable: DownloadIconDrawable,
         val contentBg: GradientDrawable,
         val ripple: RippleDrawable,
@@ -2397,26 +2478,49 @@ class SharePanelHook : BaseHook {
             // 图集作品的 Aweme.video 也可能非空（抖音为图文生成的播放对象），
             // 因此只要 images 非空就优先按图集保存。
             if (media.hasVideo && !media.hasImages) {
+                val fileName = "douplus_${base}.mp4"
+                var lastUiPercent = -1
+                val progress = SaveProgress(
+                    appContext, "正在保存视频", 1, config.showNotification
+                )
+                progress.start(fileName)
                 toast(context, "正在保存无水印视频…")
                 MediaDownloader.downloadFirst(
                     appContext,
                     media.videoUrls,
-                    "douplus_${base}.mp4",
+                    fileName,
                     MediaKind.VIDEO,
                     onComplete = {
+                        progress.finish()
                         toast(appContext, "视频已保存到相册 ✓")
-                        notifyComplete(appContext, "douplus_${base}.mp4")
+                        notifyComplete(appContext, fileName)
                         saving.set(false)
                         setRowSuccess(view)
                     },
                     onError = { e ->
+                        progress.finish()
                         HookUtils.log("$TAG: 视频保存失败: ${e.message}")
                         toast(appContext, "视频保存失败")
-                        notifyError(appContext, "douplus_${base}.mp4", e.message ?: "保存失败")
+                        notifyError(appContext, fileName, e.message ?: "保存失败")
                         saving.set(false)
                         setRowError(view, "保存失败，点此重试")
                     },
-                    saveDir = saveDir
+                    saveDir = saveDir,
+                    onProgress = { downloaded, total ->
+                        progress.updateBytes(downloaded, total)
+                        if (total > 0) {
+                            val pct = ((downloaded.toDouble() / total) * 100.0)
+                                .toInt()
+                                .coerceIn(0, 100)
+                            if (pct != lastUiPercent) {
+                                lastUiPercent = pct
+                                setRowPercent(view, pct)
+                            }
+                        } else if (lastUiPercent != -2) {
+                            lastUiPercent = -2
+                            setRowIndeterminate(view, "正在下载…")
+                        }
+                    }
                 )
                 return
             }
@@ -2438,6 +2542,13 @@ class SharePanelHook : BaseHook {
             }
 
             toast(context, "正在保存 ${items.size} 张图片…")
+            val progress = SaveProgress(
+                appContext,
+                if (liveVideos.isEmpty()) "正在保存图集" else "正在保存实况",
+                total,
+                config.showNotification
+            )
+            progress.start("0/$total")
             val finished = AtomicInteger(0)
             val failed = AtomicInteger(0)
             val settle: (Boolean) -> Unit = { ok ->
@@ -2445,7 +2556,10 @@ class SharePanelHook : BaseHook {
                 val done = finished.incrementAndGet()
                 if (done < total) {
                     setRowProgress(view, done, total)
+                    progress.updateCompleted(done, "$done/$total")
                 } else {
+                    progress.updateCompleted(done, "$done/$total")
+                    progress.finish()
                     saving.set(false)
                     if (failed.get() == 0) {
                         toast(appContext, "已保存全部媒体 ✓")
@@ -2492,6 +2606,102 @@ class SharePanelHook : BaseHook {
             notifyError(context, "保存", t.message ?: "保存失败")
             saving.set(false)
             setRowError(view, "保存失败，点此重试")
+        }
+    }
+
+    /**
+     * 保存进度通知封装。只负责一条进度通知的生命周期：
+     * 视频按字节更新；图集/实况按完成项数更新。
+     */
+    private class SaveProgress(
+        private val context: Context,
+        private val title: String,
+        private val totalUnits: Int,
+        private val enabled: Boolean
+    ) {
+        private var notificationId: Int? = null
+        private var lastUpdateAt = 0L
+        private var lastPercent = -1
+        private var completed = 0
+        private var currentText = ""
+
+        @Synchronized
+        fun start(text: String, indeterminate: Boolean = false) {
+            if (!enabled) return
+            currentText = text
+            notificationId = NotificationHelper.showProgress(
+                context, title, text, 0, 0, indeterminate
+            )
+            lastUpdateAt = SystemClock.elapsedRealtime()
+            lastPercent = 0
+        }
+
+        @Synchronized
+        fun updateBytes(downloaded: Long, total: Long) {
+            if (!enabled) return
+            val id = notificationId ?: return
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastUpdateAt < 250L) return
+
+            val indeterminate = total <= 0
+            val fraction = if (total > 0) {
+                (downloaded.toDouble() / total.toDouble()).coerceIn(0.0, 1.0)
+            } else {
+                0.0
+            }
+            val percent = ((completed + fraction) / totalUnits.coerceAtLeast(1) * 100.0)
+                .toInt()
+                .coerceIn(0, 100)
+            if (!indeterminate && percent == lastPercent) return
+
+            lastPercent = percent
+            lastUpdateAt = now
+            NotificationHelper.updateProgress(
+                context,
+                id,
+                title,
+                currentText,
+                if (indeterminate) 0 else percent,
+                total,
+                indeterminate
+            )
+        }
+
+        @Synchronized
+        fun updateCompleted(done: Int, text: String? = null) {
+            completed = done
+            if (text != null) currentText = text
+            if (!enabled) return
+            val id = notificationId ?: return
+            val total = totalUnits.coerceAtLeast(1)
+            val percent = (done.toDouble() / total * 100.0).toInt().coerceIn(0, 100)
+            if (done >= total) {
+                NotificationHelper.cancel(context, id)
+                notificationId = null
+            } else {
+                NotificationHelper.updateProgress(
+                    context, id, title, currentText, percent, 0, false
+                )
+            }
+            lastUpdateAt = SystemClock.elapsedRealtime()
+            lastPercent = percent
+        }
+
+        @Synchronized
+        fun setIndeterminate(text: String) {
+            if (!enabled) return
+            val id = notificationId ?: return
+            currentText = text
+            NotificationHelper.updateProgress(
+                context, id, title, text, 0, 0, true
+            )
+            lastUpdateAt = SystemClock.elapsedRealtime()
+        }
+
+        @Synchronized
+        fun finish() {
+            notificationId?.let { NotificationHelper.cancel(context, it) }
+            notificationId = null
         }
     }
 
