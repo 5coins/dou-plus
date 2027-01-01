@@ -38,4 +38,8 @@
 
 ## License
 
-MIT License
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
+
+本项目代码采用 [MITNC-1.1](LICENSE)（MIT + No Capture License，源可用许可；NC 指 No Capture，不是 NonCommercial）。
+
+上游 [ldykxmm/dou-plus](https://github.com/ldykxmm/dou-plus) 的原始代码按其 MIT License 声明保留原许可。

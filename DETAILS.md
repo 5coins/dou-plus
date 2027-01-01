@@ -171,4 +171,4 @@ app/src/main/java/com/xposed/douyinhelper/
 
 ## License
 
-MIT License
+[MITNC-1.1](LICENSE)；上游 [ldykxmm/dou-plus](https://github.com/ldykxmm/dou-plus) 的原始代码保留其 MIT License。
